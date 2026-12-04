@@ -6,6 +6,8 @@ $tituloPagina = 'Cartera de Empresas';
 
 require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/../src/Auditoria/AuditoriaService.php';
+require_once __DIR__ . '/../src/Cuentas/PlanCuentasService.php';
+require_once __DIR__ . '/../src/Cuentas/PlanCuentasPlantillaService.php';
 require_once __DIR__ . '/../src/Empresas/EmpresaService.php';
 
 /** @var PDO $pdo */
@@ -15,10 +17,12 @@ require_once __DIR__ . '/../src/Empresas/EmpresaService.php';
 /** @var array<int, array<string, mixed>> $empresasCartera */
 /** @var array<int, array<string, mixed>> $periodosEmpresa */
 
-$auditoriaService = new AuditoriaService($pdo);
-$maxPermitidas    = defined('LICENCIA_MAX_EMPRESAS') ? (int)LICENCIA_MAX_EMPRESAS : 5;
-$empresaService   = new EmpresaService($pdo, $auditoriaService, $maxPermitidas);
-$usuarioId        = (int)$usuarioActual['id'];
+$auditoriaService   = new AuditoriaService($pdo);
+$maxPermitidas      = defined('LICENCIA_MAX_EMPRESAS') ? (int)LICENCIA_MAX_EMPRESAS : 5;
+$empresaService     = new EmpresaService($pdo, $auditoriaService, $maxPermitidas);
+$planCuentasService = new PlanCuentasService($pdo, $auditoriaService);
+$plantillaService   = new PlanCuentasPlantillaService($pdo, $planCuentasService);
+$usuarioId          = (int)$usuarioActual['id'];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
@@ -26,66 +30,84 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $accion = (string)($_POST['accion'] ?? '');
 
         if ($accion === 'crear_empresa') {
+            $tasaPorcentajeRaw = trim((string)($_POST['tasa_ppm'] ?? '0.25'));
+            $tasaDecimal = is_numeric($tasaPorcentajeRaw)
+                ? bcdiv($tasaPorcentajeRaw, '100', 4)
+                : $tasaPorcentajeRaw;
+
             $datosEmpresa = [
                 'rut'                => trim((string)($_POST['rut'] ?? '')),
                 'razon_social'       => trim((string)($_POST['razon_social'] ?? '')),
                 'giro'               => trim((string)($_POST['giro'] ?? '')),
                 'direccion'          => trim((string)($_POST['direccion'] ?? '')),
                 'comuna'             => trim((string)($_POST['comuna'] ?? '')),
-                'regimen_tributario' => trim((string)($_POST['regimen_tributario'] ?? '14D_N3')),
-                'tasa_ppm'           => trim((string)($_POST['tasa_ppm'] ?? '0.25')),
+                'regimen_tributario' => trim((string)($_POST['regimen_tributario'] ?? 'PRO_PYME_GENERAL')),
+                'tasa_ppm'           => $tasaDecimal,
             ];
 
-            $nuevaEmpresaId = $empresaService->crearEmpresa($datosEmpresa, $usuarioId);
+            $pdo->beginTransaction();
+            try {
+                $nuevaEmpresaId = $empresaService->crearEmpresa($datosEmpresa, $usuarioId);
 
-            // Asegurar vínculo Contador <-> Empresa si el servicio no lo insertó
-            $stmtCheckVinculo = $pdo->prepare("
-                SELECT 1 FROM usuario_empresa
-                WHERE usuario_id = :usuario_id AND empresa_id = :empresa_id
-                LIMIT 1
-            ");
-            $stmtCheckVinculo->execute([
-                ':usuario_id' => $usuarioId,
-                ':empresa_id' => $nuevaEmpresaId,
-            ]);
-            if (!$stmtCheckVinculo->fetchColumn()) {
-                $stmtVinculo = $pdo->prepare("
-                    INSERT INTO usuario_empresa (usuario_id, empresa_id, rol_empresa)
-                    VALUES (:usuario_id, :empresa_id, 'TITULAR')
+                // Asegurar vínculo Contador <-> Empresa
+                $stmtCheckVinculo = $pdo->prepare("
+                    SELECT 1 FROM usuario_empresa
+                    WHERE usuario_id = :usuario_id AND empresa_id = :empresa_id
+                    LIMIT 1
                 ");
-                $stmtVinculo->execute([
+                $stmtCheckVinculo->execute([
                     ':usuario_id' => $usuarioId,
                     ':empresa_id' => $nuevaEmpresaId,
                 ]);
-            }
-
-            // Crear período fiscal inicial si aún no existe ninguno para la nueva empresa
-            $anioInicial = (int)($_POST['anio_inicial'] ?? date('Y'));
-            $mesInicial  = (int)($_POST['mes_inicial'] ?? date('n'));
-
-            if ($anioInicial >= 2000 && $anioInicial <= 2100 && $mesInicial >= 1 && $mesInicial <= 12) {
-                $stmtCheckPeriodo = $pdo->prepare("
-                    SELECT id FROM periodos_fiscales
-                    WHERE empresa_id = :empresa_id
-                    LIMIT 1
-                ");
-                $stmtCheckPeriodo->execute([':empresa_id' => $nuevaEmpresaId]);
-                if (!$stmtCheckPeriodo->fetchColumn()) {
-                    $stmtPer = $pdo->prepare("
-                        INSERT INTO periodos_fiscales (empresa_id, anio, mes, estado)
-                        VALUES (:empresa_id, :anio, :mes, 'ABIERTO')
+                if (!$stmtCheckVinculo->fetchColumn()) {
+                    $stmtVinculo = $pdo->prepare("
+                        INSERT INTO usuario_empresa (usuario_id, empresa_id, rol_empresa)
+                        VALUES (:usuario_id, :empresa_id, 'TITULAR')
                     ");
-                    $stmtPer->execute([
+                    $stmtVinculo->execute([
+                        ':usuario_id' => $usuarioId,
                         ':empresa_id' => $nuevaEmpresaId,
-                        ':anio'       => $anioInicial,
-                        ':mes'        => $mesInicial,
                     ]);
                 }
+
+                // Crear período fiscal inicial
+                $anioInicial = (int)($_POST['anio_inicial'] ?? date('Y'));
+                $mesInicial  = (int)($_POST['mes_inicial'] ?? date('n'));
+
+                if ($anioInicial >= 2000 && $anioInicial <= 2100 && $mesInicial >= 1 && $mesInicial <= 12) {
+                    $stmtCheckPeriodo = $pdo->prepare("
+                        SELECT id FROM periodos_fiscales
+                        WHERE empresa_id = :empresa_id
+                        LIMIT 1
+                    ");
+                    $stmtCheckPeriodo->execute([':empresa_id' => $nuevaEmpresaId]);
+                    if (!$stmtCheckPeriodo->fetchColumn()) {
+                        $stmtPer = $pdo->prepare("
+                            INSERT INTO periodos_fiscales (empresa_id, anio, mes, estado)
+                            VALUES (:empresa_id, :anio, :mes, 'ABIERTO')
+                        ");
+                        $stmtPer->execute([
+                            ':empresa_id' => $nuevaEmpresaId,
+                            ':anio'       => $anioInicial,
+                            ':mes'        => $mesInicial,
+                        ]);
+                    }
+                }
+
+                // Cargar automáticamente el Plan de Cuentas Base SII 2026 (151 cuentas)
+                $totalCuentas = $plantillaService->cargarPlanBase($nuevaEmpresaId, $usuarioId);
+
+                $pdo->commit();
+            } catch (Throwable $txError) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $txError;
             }
 
             $_SESSION['empresa_activa_id'] = $nuevaEmpresaId;
             unset($_SESSION['periodo_activo_id']);
-            $_SESSION['flash_exito'] = 'Empresa cliente registrada y activada correctamente.';
+            $_SESSION['flash_exito'] = "Empresa cliente registrada con su Plan de Cuentas Base SII 2026 ({$totalCuentas} cuentas).";
 
             header('Location: empresas.php');
             exit;
@@ -249,7 +271,7 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
     </div>
     <div>
         <span class="badge badge-regimen">
-            Licencia: <?= (int)$estadoCupo['activas'] ?> / <?= (int)$estadoCupo['maximo'] ?> empresas activas
+            Licencia: <?= (int)$estadoCupo['usadas'] ?> / <?= (int)$estadoCupo['maximo'] ?> empresas registradas
         </span>
     </div>
 </div>
@@ -264,9 +286,9 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
 <div class="card">
     <h2 class="card-titulo">Registrar Nueva Empresa Cliente</h2>
 
-    <?php if (!empty($cupoLicencia['completo'])): ?>
+    <?php if (!$estadoCupo['puede_crear']): ?>
         <p style="color: var(--danger-text); font-weight: 600;">
-            Ha alcanzado el máximo de <?= (int)$cupoLicencia['maximo'] ?> empresas permitidas por su licencia actual.
+            Ha alcanzado el máximo de <?= (int)$estadoCupo['maximo'] ?> empresas permitidas por su licencia actual.
         </p>
     <?php else: ?>
         <form method="POST" action="empresas.php">
@@ -292,10 +314,10 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
                 <div class="campo">
                     <label for="regimen_tributario">Régimen Tributario *</label>
                     <select id="regimen_tributario" name="regimen_tributario" required>
-                        <option value="14D_N3">Pro Pyme General (Art. 14 D N°3)</option>
-                        <option value="14D_N8">Pro Pyme Transparente (Art. 14 D N°8)</option>
-                        <option value="14A">Régimen General Semi Integrado (Art. 14 A)</option>
-                        <option value="PRESUNTA">Renta Presunta</option>
+                        <option value="PRO_PYME_GENERAL">Pro Pyme General (Art. 14 D N°3)</option>
+                        <option value="PRO_PYME_TRANSPARENTE">Pro Pyme Transparente (Art. 14 D N°8)</option>
+                        <option value="GENERAL_14A">Régimen General Semi Integrado (Art. 14 A)</option>
+                        <option value="RENTA_PRESUNTA">Renta Presunta</option>
                     </select>
                 </div>
 
@@ -359,13 +381,16 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
                 </thead>
                 <tbody>
                     <?php foreach ($empresasCartera as $emp): ?>
-                        <?php $esActiva = ($empresaActiva !== null && (int)$emp['id'] === (int)$empresaActiva['id']); ?>
+                        <?php
+                        $esActiva = ($empresaActiva !== null && (int)$emp['id'] === (int)$empresaActiva['id']);
+                        $ppmPct   = bcmul((string)$emp['tasa_ppm'], '100', 2);
+                        ?>
                         <tr>
                             <td><strong><?= e($emp['rut']) ?></strong></td>
                             <td><?= e($emp['razon_social']) ?></td>
                             <td><?= e($emp['giro']) ?></td>
                             <td><span class="badge badge-regimen"><?= e($emp['regimen_tributario']) ?></span></td>
-                            <td class="num"><?= e((string)$emp['tasa_ppm']) ?>%</td>
+                            <td class="num"><?= e($ppmPct) ?>%</td>
                             <td>
                                 <?php if ($esActiva): ?>
                                     <span class="badge badge-abierto">Empresa Activa</span>

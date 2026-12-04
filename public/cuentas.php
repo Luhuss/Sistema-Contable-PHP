@@ -7,6 +7,7 @@ $tituloPagina = 'Plan de Cuentas';
 require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/../src/Auditoria/AuditoriaService.php';
 require_once __DIR__ . '/../src/Cuentas/PlanCuentasService.php';
+require_once __DIR__ . '/../src/Cuentas/PlanCuentasPlantillaService.php';
 
 /** @var PDO $pdo */
 /** @var array<string, mixed> $usuarioActual */
@@ -14,6 +15,7 @@ require_once __DIR__ . '/../src/Cuentas/PlanCuentasService.php';
 
 $auditoriaService   = new AuditoriaService($pdo);
 $planCuentasService = new PlanCuentasService($pdo, $auditoriaService);
+$plantillaService   = new PlanCuentasPlantillaService($pdo, $planCuentasService);
 $empresaId          = $empresaActiva !== null ? (int)$empresaActiva['id'] : 0;
 $usuarioId          = (int)$usuarioActual['id'];
 
@@ -21,6 +23,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
     try {
         validarCsrf($_POST['csrf_token'] ?? null);
         $accion = (string)($_POST['accion'] ?? '');
+
+        if ($accion === 'cargar_plantilla') {
+            $creadas = $plantillaService->cargarPlanBase($empresaId, $usuarioId);
+            if ($creadas > 0) {
+                $_SESSION['flash_exito'] = "Se incorporaron {$creadas} cuentas del Plan Base SII 2026 correctamente.";
+            } else {
+                $_SESSION['flash_exito'] = 'El Plan Base SII 2026 ya se encontraba cargado en su totalidad para esta empresa.';
+            }
+
+            header('Location: cuentas.php');
+            exit;
+        }
 
         if ($accion === 'crear_cuenta') {
             $datosCuenta = [
@@ -68,6 +82,15 @@ $cuentas = $empresaId > 0 ? $planCuentasService->listarPlanCuentas($empresaId, f
             <p><?= e($empresaActiva['razon_social']) ?> &bull; RUT <?= e($empresaActiva['rut']) ?></p>
         <?php endif; ?>
     </div>
+    <?php if ($empresaId > 0): ?>
+        <div>
+            <form method="POST" action="cuentas.php" style="display: inline;" onsubmit="return confirm('¿Desea cargar las cuentas faltantes del Plan Base SII 2026 (151 cuentas jerárquicas) en esta empresa?');">
+                <?= campoCsrf() ?>
+                <input type="hidden" name="accion" value="cargar_plantilla">
+                <button type="submit" class="btn btn-primario">Cargar Plan Base SII 2026</button>
+            </form>
+        </div>
+    <?php endif; ?>
 </div>
 
 <!-- Formulario Creación de Cuenta -->
