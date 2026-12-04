@@ -42,7 +42,8 @@ class EmpresaService
      * @return int ID de la empresa creada
      * @throws InvalidArgumentException|RuntimeException
      */
-    public function crearEmpresa(array $datos, int $usuarioId): int
+
+public function crearEmpresa(array $datos, int $usuarioId): int
     {
         $rutNormalizado = $this->normalizarYValidarRut((string)($datos['rut'] ?? ''));
 
@@ -81,8 +82,8 @@ class EmpresaService
         }
 
         try {
-            // 1. Verificar cupo total de empresas contratadas en la licencia con bloqueo FOR UPDATE
-            $stmtCount = $this->pdo->query("SELECT COUNT(*) FROM empresas FOR UPDATE");
+            // 1. Verificar cupo de empresas activas en la licencia con bloqueo FOR UPDATE
+            $stmtCount = $this->pdo->query("SELECT COUNT(*) FROM empresas WHERE activa = 1 FOR UPDATE");
             $totalRegistradas = (int)$stmtCount->fetchColumn();
 
             if ($totalRegistradas >= $this->maxEmpresasPermitidas) {
@@ -172,9 +173,10 @@ class EmpresaService
      *
      * @return array{usadas: int, maximo: int, disponibles: int, puede_crear: bool}
      */
+
     public function obtenerEstadoCupoLicencia(): array
     {
-        $stmt = $this->pdo->query("SELECT COUNT(*) FROM empresas");
+        $stmt = $this->pdo->query("SELECT COUNT(*) FROM empresas WHERE activa = 1");
         $usadas = (int)$stmt->fetchColumn();
         $disponibles = max(0, $this->maxEmpresasPermitidas - $usadas);
 
@@ -185,7 +187,7 @@ class EmpresaService
             'puede_crear' => $usadas < $this->maxEmpresasPermitidas,
         ];
     }
-
+    
     /**
      * Actualiza los datos administrativos y tributarios de una empresa (nunca el RUT).
      *

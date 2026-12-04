@@ -48,6 +48,9 @@ unset($_SESSION['flash_exito'], $_SESSION['flash_error']);
             <a href="transaccion.php" class="nav-link <?= $paginaActual === 'transaccion.php' ? 'activo' : '' ?>">
                 Libro Diario / Asientos
             </a>
+            <a href="conciliacion.php" class="nav-link <?= $paginaActual === 'conciliacion.php' ? 'activo' : '' ?>">
+                Conciliación Bancaria
+            </a>
             <a href="libro_compras.php" class="nav-link <?= $paginaActual === 'libro_compras.php' ? 'activo' : '' ?>">
                 Compras y Ventas (RCV)
             </a>
