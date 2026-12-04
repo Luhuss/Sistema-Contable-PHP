@@ -9,6 +9,7 @@ require_once __DIR__ . '/../src/Auditoria/AuditoriaService.php';
 require_once __DIR__ . '/../src/Cuentas/PlanCuentasService.php';
 require_once __DIR__ . '/../src/Contabilidad/AsientoService.php';
 require_once __DIR__ . '/../src/Tributario/LibroComprasVentasService.php';
+require_once __DIR__ . '/../src/Tributario/ImportadorRcvSiiService.php';
 
 /** @var PDO $pdo */
 /** @var array<string, mixed> $usuarioActual */
@@ -23,10 +24,21 @@ $auditoriaService   = new AuditoriaService($pdo);
 $planCuentasService = new PlanCuentasService($pdo, $auditoriaService);
 $asientoService     = new AsientoService($pdo);
 $rcvService         = new LibroComprasVentasService($pdo, $asientoService, $auditoriaService);
+$importadorSii      = new ImportadorRcvSiiService($pdo, $rcvService);
 
 $filtroOperacion = strtoupper(trim((string)($_GET['tipo'] ?? 'TODOS')));
 if (!in_array($filtroOperacion, ['TODOS', 'COMPRA', 'VENTA'], true)) {
     $filtroOperacion = 'TODOS';
+}
+
+$previewCsv = null;
+if (
+    isset($_SESSION['rcv_csv_preview'])
+    && is_array($_SESSION['rcv_csv_preview'])
+    && (int)($_SESSION['rcv_csv_preview']['empresa_id'] ?? 0) === $empresaId
+    && (int)($_SESSION['rcv_csv_preview']['periodo_id'] ?? 0) === $periodoId
+) {
+    $previewCsv = $_SESSION['rcv_csv_preview'];
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
@@ -34,12 +46,98 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
         validarCsrf($_POST['csrf_token'] ?? null);
         $accion = (string)($_POST['accion'] ?? '');
 
+        if ($accion === 'previsualizar_csv') {
+            if (($periodoActivo['estado'] ?? '') !== 'ABIERTO') {
+                throw new RuntimeException('No se pueden importar documentos en un período fiscal CERRADO.');
+            }
+
+            if (!isset($_FILES['archivo_csv']) || (int)($_FILES['archivo_csv']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                throw new RuntimeException('Debe seleccionar un archivo CSV válido descargado desde el portal del SII.');
+            }
+
+            $tipoOpCsv = strtoupper(trim((string)($_POST['csv_tipo_operacion'] ?? 'COMPRA')));
+            $rutaTmp   = (string)$_FILES['archivo_csv']['tmp_name'];
+            $nombreCsv = (string)($_FILES['archivo_csv']['name'] ?? 'rcv_sii.csv');
+
+            $resultadoPreview = $importadorSii->previsualizarCsv(
+                $rutaTmp,
+                $empresaId,
+                $tipoOpCsv,
+                (int)$periodoActivo['anio'],
+                (int)$periodoActivo['mes']
+            );
+
+            $_SESSION['rcv_csv_preview'] = [
+                'empresa_id'                   => $empresaId,
+                'periodo_id'                   => $periodoId,
+                'nombre_archivo'               => $nombreCsv,
+                'tipo_operacion'               => $tipoOpCsv,
+                'cuenta_contraparte_id'        => (int)($_POST['csv_cuenta_contraparte_id'] ?? 0),
+                'cuenta_resultado_id'          => (int)($_POST['csv_cuenta_resultado_id'] ?? 0),
+                'cuenta_iva_id'                => !empty($_POST['csv_cuenta_iva_id']) ? (int)$_POST['csv_cuenta_iva_id'] : null,
+                'cuenta_impuesto_adicional_id' => !empty($_POST['csv_cuenta_impuesto_adicional_id']) ? (int)$_POST['csv_cuenta_impuesto_adicional_id'] : null,
+                'prefijo_glosa'                => trim((string)($_POST['csv_prefijo_glosa'] ?? 'Centralización RCV SII')),
+                'filas'                        => $resultadoPreview['filas'],
+                'resumen'                      => $resultadoPreview['resumen'],
+            ];
+
+            header('Location: libro_compras.php?tipo=' . urlencode($tipoOpCsv));
+            exit;
+        }
+
+        if ($accion === 'confirmar_csv') {
+            if (($periodoActivo['estado'] ?? '') !== 'ABIERTO') {
+                throw new RuntimeException('No se pueden importar documentos en un período fiscal CERRADO.');
+            }
+
+            if ($previewCsv === null) {
+                throw new RuntimeException('La sesión de previsualización expiró. Vuelva a cargar el archivo CSV.');
+            }
+
+            $resLote = $importadorSii->importarLoteValidado(
+                $empresaId,
+                $periodoId,
+                $previewCsv['filas'],
+                [
+                    'cuenta_contraparte_id'        => $previewCsv['cuenta_contraparte_id'],
+                    'cuenta_resultado_id'          => $previewCsv['cuenta_resultado_id'],
+                    'cuenta_iva_id'                => $previewCsv['cuenta_iva_id'],
+                    'cuenta_impuesto_adicional_id' => $previewCsv['cuenta_impuesto_adicional_id'],
+                    'prefijo_glosa'                => $previewCsv['prefijo_glosa'],
+                ],
+                $usuarioId
+            );
+
+            $tipoRedir = (string)$previewCsv['tipo_operacion'];
+            unset($_SESSION['rcv_csv_preview']);
+
+            $_SESSION['flash_exito'] = sprintf(
+                'Importación RCV SII completada: %d documentos contabilizados (%d duplicados omitidos, %d con error omitidos).',
+                $resLote['importados'],
+                $resLote['omitidos_duplicados'],
+                $resLote['omitidos_error']
+            );
+
+            header('Location: libro_compras.php?tipo=' . urlencode($tipoRedir));
+            exit;
+        }
+
+        if ($accion === 'cancelar_csv') {
+            unset($_SESSION['rcv_csv_preview']);
+            header('Location: libro_compras.php?tipo=' . urlencode($filtroOperacion));
+            exit;
+        }
+
         if ($accion === 'registrar_dte') {
             if (($periodoActivo['estado'] ?? '') !== 'ABIERTO') {
                 throw new RuntimeException('No se pueden registrar documentos en un período fiscal CERRADO.');
             }
 
-            $modoIngreso = strtoupper(trim((string)($_POST['modo_ingreso'] ?? 'TOTAL')));
+            $modoIngreso = strtoupper(trim((string)($_POST['modo_ingreso'] ?? 'BRUTO')));
+            if ($modoIngreso === 'TOTAL') {
+                $modoIngreso = 'BRUTO';
+            }
+
             $datosDte = [
                 'tipo_operacion'                => trim((string)($_POST['tipo_operacion'] ?? 'COMPRA')),
                 'tipo_documento_sii'            => (int)($_POST['tipo_documento_sii'] ?? 33),
@@ -49,6 +147,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 'fecha_emision'                 => trim((string)($_POST['fecha_emision'] ?? '')),
                 'fecha_recepcion_sii'           => trim((string)($_POST['fecha_recepcion_sii'] ?? '')) ?: null,
                 'modo_ingreso'                  => $modoIngreso,
+                'monto_ingresado'               => trim((string)($_POST['monto_total'] ?? '0')),
                 'monto_total'                   => trim((string)($_POST['monto_total'] ?? '0')),
                 'monto_exento'                  => trim((string)($_POST['monto_exento'] ?? '0')) ?: '0',
                 'monto_neto'                    => $modoIngreso === 'DESGLOSADO' ? trim((string)($_POST['monto_neto'] ?? '0')) : null,
@@ -180,10 +279,160 @@ $nombresDte = [
         </div>
     <?php endif; ?>
 
-    <!-- Formulario Registro DTE -->
+    <!-- Vista Previa de Importación CSV SII Pendiente de Confirmación -->
+    <?php if ($previewCsv !== null && $periodoActivo['estado'] === 'ABIERTO'): ?>
+        <?php $resPrev = $previewCsv['resumen']; ?>
+        <div class="card no-print" style="border-left: 4px solid #1d4ed8;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                <div>
+                    <h2 class="card-titulo" style="margin-bottom: 4px;">
+                        Previsualización RCV SII: <?= e($previewCsv['nombre_archivo']) ?> (<?= e($previewCsv['tipo_operacion']) ?>)
+                    </h2>
+                    <p style="font-size: 13px; color: var(--text-muted); margin: 0;">
+                        Total filas: <strong><?= (int)$resPrev['total'] ?></strong> &bull;
+                        Válidas nuevas: <strong style="color: #15803d;"><?= (int)$resPrev['validas'] ?></strong> &bull;
+                        Duplicadas: <strong><?= (int)$resPrev['duplicadas'] ?></strong> &bull;
+                        Con error: <strong style="color: #b91c1c;"><?= (int)$resPrev['errores'] ?></strong> &bull;
+                        Total a centralizar: <strong><?= e(formatoClp($resPrev['total_valido'])) ?></strong>
+                    </p>
+                </div>
+                <div style="display: flex; gap: 8px;">
+                    <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" style="display: inline;">
+                        <?= campoCsrf() ?>
+                        <input type="hidden" name="accion" value="cancelar_csv">
+                        <button type="submit" class="btn btn-secundario">Descartar</button>
+                    </form>
+                    <?php if ((int)$resPrev['validas'] > 0): ?>
+                        <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" style="display: inline;">
+                            <?= campoCsrf() ?>
+                            <input type="hidden" name="accion" value="confirmar_csv">
+                            <button type="submit" class="btn btn-primario">
+                                Confirmar e Importar <?= (int)$resPrev['validas'] ?> Documentos
+                            </button>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <div class="tabla-responsive" style="max-height: 360px; overflow-y: auto;">
+                <table class="tabla-contable">
+                    <thead>
+                        <tr>
+                            <th>Línea</th>
+                            <th>DTE / Folio</th>
+                            <th>Fecha</th>
+                            <th>RUT / Contraparte</th>
+                            <th class="num">Exento</th>
+                            <th class="num">Neto</th>
+                            <th class="num">IVA</th>
+                            <th class="num">Total</th>
+                            <th>Estado Validación</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($previewCsv['filas'] as $f): ?>
+                            <?php
+                            $est = (string)$f['estado_validacion'];
+                            $badgeClass = match ($est) {
+                                'VALIDO'    => 'badge-vigente',
+                                'DUPLICADO' => 'badge-regimen',
+                                default     => 'badge-anulado',
+                            };
+                            ?>
+                            <tr>
+                                <td>#<?= (int)$f['linea'] ?></td>
+                                <td>DTE <?= (int)$f['tipo_documento_sii'] ?> #<?= (int)$f['folio'] ?></td>
+                                <td><?= e((string)$f['fecha_emision']) ?></td>
+                                <td>
+                                    <strong><?= e((string)$f['rut_contraparte']) ?></strong><br>
+                                    <small style="color: var(--text-muted);"><?= e((string)$f['razon_social_contraparte']) ?></small>
+                                </td>
+                                <td class="num"><?= e(formatoClp((string)$f['monto_exento'])) ?></td>
+                                <td class="num"><?= e(formatoClp((string)$f['monto_neto'])) ?></td>
+                                <td class="num"><?= e(formatoClp((string)$f['monto_iva'])) ?></td>
+                                <td class="num"><strong><?= e(formatoClp((string)$f['monto_total'])) ?></strong></td>
+                                <td>
+                                    <span class="badge <?= $badgeClass ?>"><?= e($est) ?></span>
+                                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
+                                        <?= e((string)$f['mensaje_validacion']) ?>
+                                    </div>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    <?php endif; ?>
+
+    <!-- Importación Masiva CSV SII -->
     <?php if ($periodoActivo['estado'] === 'ABIERTO'): ?>
         <div class="card no-print">
-            <h2 class="card-titulo">Registrar Documento Tributario Electrónico (DTE)</h2>
+            <h2 class="card-titulo">Importar Registro Masivo CSV desde SII (RCV)</h2>
+
+            <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" enctype="multipart/form-data">
+                <?= campoCsrf() ?>
+                <input type="hidden" name="accion" value="previsualizar_csv">
+
+                <div class="form-grid">
+                    <div class="campo">
+                        <label for="csv_tipo_operacion">Libro del Archivo CSV *</label>
+                        <select id="csv_tipo_operacion" name="csv_tipo_operacion" required>
+                            <option value="COMPRA" <?= $filtroOperacion === 'COMPRA' ? 'selected' : '' ?>>Registro de Compras SII</option>
+                            <option value="VENTA" <?= $filtroOperacion === 'VENTA' ? 'selected' : '' ?>>Registro de Ventas SII</option>
+                        </select>
+                    </div>
+
+                    <div class="campo">
+                        <label for="archivo_csv">Archivo CSV SII (.csv) *</label>
+                        <input type="file" id="archivo_csv" name="archivo_csv" accept=".csv,text/csv" required>
+                    </div>
+
+                    <div class="campo">
+                        <label for="csv_cuenta_contraparte_id">Cuenta Contraparte por Defecto *</label>
+                        <select id="csv_cuenta_contraparte_id" name="csv_cuenta_contraparte_id" required>
+                            <option value="">-- Proveedores / Clientes --</option>
+                            <?php foreach ($cuentasImputables as $cta): ?>
+                                <option value="<?= (int)$cta['id'] ?>"><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="campo">
+                        <label for="csv_cuenta_resultado_id">Cuenta Resultado / Activo por Defecto *</label>
+                        <select id="csv_cuenta_resultado_id" name="csv_cuenta_resultado_id" required>
+                            <option value="">-- Gasto / Costo / Ingreso --</option>
+                            <?php foreach ($cuentasImputables as $cta): ?>
+                                <option value="<?= (int)$cta['id'] ?>"><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="campo">
+                        <label for="csv_cuenta_iva_id">Cuenta IVA (Crédito / Débito Fiscal)</label>
+                        <select id="csv_cuenta_iva_id" name="csv_cuenta_iva_id">
+                            <option value="">-- Seleccione Cuenta IVA --</option>
+                            <?php foreach ($cuentasImputables as $cta): ?>
+                                <option value="<?= (int)$cta['id'] ?>"><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="campo">
+                        <label for="csv_prefijo_glosa">Prefijo Glosa Contable</label>
+                        <input type="text" id="csv_prefijo_glosa" name="csv_prefijo_glosa" value="Centralización RCV SII">
+                    </div>
+                </div>
+
+                <div style="margin-top: 14px;">
+                    <button type="submit" class="btn btn-primario">Analizar y Previsualizar CSV</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Formulario Registro DTE Individual -->
+        <div class="card no-print">
+            <h2 class="card-titulo">Registrar Documento Tributario Electrónico (DTE Individual)</h2>
 
             <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>">
                 <?= campoCsrf() ?>
@@ -230,7 +479,7 @@ $nombresDte = [
                     <div class="campo">
                         <label for="modo_ingreso">Modo de Cálculo *</label>
                         <select id="modo_ingreso" name="modo_ingreso" onchange="toggleModoDte()">
-                            <option value="TOTAL">Desde Monto Total (Calcula Neto + IVA 19%)</option>
+                            <option value="BRUTO">Desde Monto Total (Calcula Neto + IVA 19%)</option>
                             <option value="DESGLOSADO">Desglosado Manual (Neto / Exento / IVA)</option>
                         </select>
                     </div>
