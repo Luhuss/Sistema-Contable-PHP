@@ -492,14 +492,14 @@ final class ConciliacionBancariaService
     ): array {
         $sql = "
             SELECT c.id, c.fecha_movimiento, c.numero_documento, c.descripcion_banco,
-                   c.cargo, c.abono, c.estado, c.detalle_asiento_id, c.asiento_ajuste_id,
-                   a.numero_asiento, a.glosa AS glosa_asiento
+                    c.cargo, c.abono, c.estado, c.detalle_asiento_id, c.asiento_ajuste_id,
+                    a.numero_asiento, a.glosa AS glosa_asiento
             FROM conciliacion_movimientos_cartola c
             LEFT JOIN detalle_asientos da ON da.id = c.detalle_asiento_id
             LEFT JOIN asientos a ON a.id = da.asiento_id
             WHERE c.empresa_id = :empresa_id
-              AND c.periodo_id = :periodo_id
-              AND c.cuenta_banco_id = :cuenta_banco_id
+                AND c.periodo_id = :periodo_id
+                AND c.cuenta_banco_id = :cuenta_banco_id
         ";
         $params = [
             ':empresa_id'      => $empresaId,
@@ -532,18 +532,18 @@ final class ConciliacionBancariaService
     ): array {
         $stmt = $this->pdo->prepare("
             SELECT da.id AS detalle_id, a.id AS asiento_id, a.numero_asiento,
-                   a.fecha, a.glosa, da.debe, da.haber
+                    a.fecha, a.glosa, da.debe, da.haber
             FROM detalle_asientos da
             INNER JOIN asientos a ON a.id = da.asiento_id
             LEFT JOIN conciliacion_movimientos_cartola c
                 ON c.detalle_asiento_id = da.id
-               AND c.empresa_id = a.empresa_id
-               AND c.estado IN ('CONCILIADO', 'AJUSTADO')
+                AND c.empresa_id = a.empresa_id
+                AND c.estado IN ('CONCILIADO', 'AJUSTADO')
             WHERE a.empresa_id = :empresa_id
-              AND a.periodo_id = :periodo_id
-              AND a.estado = 'CONTABILIZADO'
-              AND da.cuenta_id = :cuenta_banco_id
-              AND c.id IS NULL
+                AND a.periodo_id = :periodo_id
+                AND a.estado = 'CONTABILIZADO'
+                AND da.cuenta_id = :cuenta_banco_id
+                AND c.id IS NULL
             ORDER BY a.fecha ASC, a.numero_asiento ASC, da.id ASC
         ");
         $stmt->execute([
@@ -568,13 +568,12 @@ final class ConciliacionBancariaService
         // 1. Saldo contable acumulado hasta el período en Libro Mayor
         $stmtLib = $this->pdo->prepare("
             SELECT COALESCE(SUM(da.debe), 0) AS total_debe,
-                   COALESCE(SUM(da.haber), 0) AS total_haber
+                    COALESCE(SUM(da.haber), 0) AS total_haber
             FROM detalle_asientos da
             INNER JOIN asientos a ON a.id = da.asiento_id
             WHERE a.empresa_id = :empresa_id
-              AND a.periodo_id = :periodo_id
-              AND a.estado = 'CONTABILIZADO'
-              AND da.cuenta_id = :cuenta_banco_id
+                AND a.periodo_id = :periodo_id
+                AND da.cuenta_id = :cuenta_banco_id
         ");
         $stmtLib->execute([
             ':empresa_id'      => $empresaId,
@@ -591,13 +590,13 @@ final class ConciliacionBancariaService
         // 2. Movimiento neto cartola en el período (Abonos - Cargos)
         $stmtCart = $this->pdo->prepare("
             SELECT COALESCE(SUM(abono), 0) AS total_abonos,
-                   COALESCE(SUM(cargo), 0) AS total_cargos,
-                   SUM(CASE WHEN estado = 'PENDIENTE' THEN 1 ELSE 0 END) AS cant_pendientes,
-                   SUM(CASE WHEN estado IN ('CONCILIADO', 'AJUSTADO') THEN 1 ELSE 0 END) AS cant_conciliados
+                    COALESCE(SUM(cargo), 0) AS total_cargos,
+                    SUM(CASE WHEN estado = 'PENDIENTE' THEN 1 ELSE 0 END) AS cant_pendientes,
+                    SUM(CASE WHEN estado IN ('CONCILIADO', 'AJUSTADO') THEN 1 ELSE 0 END) AS cant_conciliados
             FROM conciliacion_movimientos_cartola
             WHERE empresa_id = :empresa_id
-              AND periodo_id = :periodo_id
-              AND cuenta_banco_id = :cuenta_banco_id
+                AND periodo_id = :periodo_id
+                AND cuenta_banco_id = :cuenta_banco_id
         ");
         $stmtCart->execute([
             ':empresa_id'      => $empresaId,

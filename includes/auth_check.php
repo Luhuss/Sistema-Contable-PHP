@@ -25,6 +25,20 @@ if (!function_exists('e')) {
     }
 }
 
+if (!function_exists('redirigir')) {
+    function redirigir(string $url): never
+    {
+        if (!headers_sent()) {
+            header('Location: ' . $url);
+            exit;
+        }
+        $urlEsc = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+        echo '<script>window.location.replace(' . json_encode($url) . ');</script>';
+        echo '<noscript><meta http-equiv="refresh" content="0;url=' . $urlEsc . '"></noscript>';
+        exit;
+    }
+}
+
 /**
  * Formatea un entero monetario CLP (string o int) con separador de miles sin usar float.
  * Ejemplo: "119000" -> "$119.000" | "-15200" -> "-$15.200"

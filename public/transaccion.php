@@ -77,13 +77,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             );
 
             $_SESSION['flash_exito'] = "Asiento contable registrado correctamente (ID #{$asientoId}).";
-            header('Location: transaccion.php');
-            exit;
+            redirigir('transaccion.php');
         }
     } catch (Throwable $e) {
         $_SESSION['flash_error'] = $e->getMessage();
-        header('Location: transaccion.php');
-        exit;
+        redirigir('transaccion.php');
     }
 }
 
