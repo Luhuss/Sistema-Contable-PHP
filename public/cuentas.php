@@ -72,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
     }
 }
 
-$cuentas = $empresaId > 0 ? $planCuentasService->listarPlanCuentas($empresaId, false) : [];
+$cuentas = $empresaId > 0 ? $planCuentasService->listarPlanCuentas($empresaId, false, false) : [];
 ?>
 
 <div class="page-header">
