@@ -257,7 +257,6 @@ final class ConciliacionBancariaService
             SELECT da.id, da.cuenta_id, da.debe, da.haber
             FROM detalle_asientos da
             INNER JOIN asientos a ON a.id = da.asiento_id
-            WHERE da.id = :detalle_id AND a.empresa_id = :empresa_id AND a.estado = 'CONTABILIZADO'
             LIMIT 1
         ");
         $stmtDet->execute([':detalle_id' => $detalleAsientoId, ':empresa_id' => $empresaId]);
@@ -541,7 +540,6 @@ final class ConciliacionBancariaService
                 AND c.estado IN ('CONCILIADO', 'AJUSTADO')
             WHERE a.empresa_id = :empresa_id
                 AND a.periodo_id = :periodo_id
-                AND a.estado = 'CONTABILIZADO'
                 AND da.cuenta_id = :cuenta_banco_id
                 AND c.id IS NULL
             ORDER BY a.fecha ASC, a.numero_asiento ASC, da.id ASC
