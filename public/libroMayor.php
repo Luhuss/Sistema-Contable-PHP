@@ -129,7 +129,14 @@ if ($empresaId > 0 && $periodoId > 0) {
             </p>
         <?php endif; ?>
     </div>
-    <button type="button" class="btn btn-secundario no-print" onclick="window.print()">Imprimir Libro Mayor</button>
+    <div style="display: flex; gap: 8px; align-items: center;" class="no-print">
+        <?php if (!empty($cuentasMayor)): ?>
+            <?php $paramCuenta = $cuentaFiltroId !== null ? '&cuenta_id=' . $cuentaFiltroId : ''; ?>
+            <a href="exportar_reporte.php?reporte=libro_mayor&formato=xls<?= $paramCuenta ?>" class="btn btn-primario btn-sm">Exportar Excel</a>
+            <a href="exportar_reporte.php?reporte=libro_mayor&formato=csv<?= $paramCuenta ?>" class="btn btn-secundario btn-sm">CSV</a>
+        <?php endif; ?>
+        <button type="button" class="btn btn-secundario btn-sm" onclick="window.print()">Imprimir / PDF</button>
+    </div>
 </div>
 
 <?php if ($periodoActivo === null): ?>

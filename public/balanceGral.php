@@ -118,8 +118,10 @@ $cuadrado = (
             <span class="badge <?= $cuadrado ? 'badge-abierto' : 'badge-cerrado' ?>">
                 <?= $cuadrado ? 'Balance Cuadrado' : 'Descuadre Detectado' ?>
             </span>
+            <a href="exportar_reporte.php?reporte=balance_8_columnas&formato=xls" class="btn btn-primario btn-sm no-print">Exportar Excel</a>
+            <a href="exportar_reporte.php?reporte=balance_8_columnas&formato=csv" class="btn btn-secundario btn-sm no-print">CSV SII</a>
         <?php endif; ?>
-        <button type="button" class="btn btn-secundario no-print" onclick="window.print()">Imprimir Balance</button>
+        <button type="button" class="btn btn-secundario btn-sm no-print" onclick="window.print()">Imprimir / PDF</button>
     </div>
 </div>
 

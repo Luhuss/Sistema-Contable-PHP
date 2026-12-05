@@ -101,7 +101,13 @@ $esUtilidadNeta = (bccomp($resultadoNeto, '0', 0) >= 0);
             </p>
         <?php endif; ?>
     </div>
-    <button type="button" class="btn btn-secundario no-print" onclick="window.print()">Imprimir Estado de Resultados</button>
+    <div style="display: flex; gap: 8px; align-items: center;" class="no-print">
+        <?php if ($periodoActivo !== null): ?>
+            <a href="exportar_reporte.php?reporte=estado_resultados&formato=xls" class="btn btn-primario btn-sm">Exportar Excel</a>
+            <a href="exportar_reporte.php?reporte=estado_resultados&formato=csv" class="btn btn-secundario btn-sm">CSV</a>
+        <?php endif; ?>
+        <button type="button" class="btn btn-secundario btn-sm" onclick="window.print()">Imprimir / PDF</button>
+    </div>
 </div>
 
 <?php if ($periodoActivo === null): ?>
