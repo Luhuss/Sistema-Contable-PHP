@@ -61,8 +61,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
                 if (!$stmtCheckVinculo->fetchColumn()) {
                     $stmtVinculo = $pdo->prepare("
-                        INSERT INTO usuario_empresa (usuario_id, empresa_id, rol_empresa)
-                        VALUES (:usuario_id, :empresa_id, 'TITULAR')
+                        INSERT INTO usuario_empresa (usuario_id, empresa_id, permiso)
+                        VALUES (:usuario_id, :empresa_id, 'ADMIN')
                     ");
                     $stmtVinculo->execute([
                         ':usuario_id' => $usuarioId,
