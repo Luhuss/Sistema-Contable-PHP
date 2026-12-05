@@ -5,10 +5,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/ReportesServices.php';
 
 /**
- * Servicio de Exportación Oficial de Estados Financieros (Excel .xls y CSV UTF-8 BOM).
+ * Servicio de Exportación Oficial de Estados Financieros (Excel .xlsx nativo y CSV UTF-8 BOM).
  *
- * Genera archivos listos para entrega a clientes, bancos o fiscalización SII,
- * preservando aritmética exacta en pesos chilenos (CLP) y contexto multi-tenant.
+ * Genera archivos OpenXML (.xlsx) reales sin dependencias externas, eliminando
+ * alertas de formato en Microsoft Excel (macOS / Windows) y preservando
+ * aritmética exacta en pesos chilenos (CLP).
  */
 final class ExportadorReportesService
 {
@@ -26,7 +27,7 @@ final class ExportadorReportesService
      *
      * @param array<string, mixed> $empresa
      * @param array<string, mixed> $periodo
-     * @param string               $formato 'xls' o 'csv'
+     * @param string               $formato 'xls' (genera .xlsx nativo) o 'csv'
      * @return array{filename: string, mime: string, content: string}
      */
     public function exportarBalance8Columnas(array $empresa, array $periodo, string $formato = 'xls'): array
@@ -118,91 +119,57 @@ final class ExportadorReportesService
             ];
         }
 
-        // Formato Excel (.xls HTML estructurado)
-        ob_start();
-        echo $this->encabezadoHtmlExcel('Balance Tributario de 8 Columnas', $empresa, $periodo, 10);
-        ?>
-        <table border="1" cellspacing="0" cellpadding="4">
-            <thead>
-                <tr class="th-group">
-                    <th rowspan="2">Código</th>
-                    <th rowspan="2">Cuenta Contable</th>
-                    <th colspan="2">Sumas</th>
-                    <th colspan="2">Saldos</th>
-                    <th colspan="2">Inventario</th>
-                    <th colspan="2">Resultado</th>
-                </tr>
-                <tr class="th-sub">
-                    <th>Débitos</th>
-                    <th>Créditos</th>
-                    <th>Deudor</th>
-                    <th>Acreedor</th>
-                    <th>Activo</th>
-                    <th>Pasivo</th>
-                    <th>Pérdida</th>
-                    <th>Ganancia</th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php foreach ($filas as $f): ?>
-                    <tr>
-                        <td class="txt"><?= htmlspecialchars((string)$f['codigo'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td><?= htmlspecialchars((string)$f['nombre'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td class="num"><?= (int)$f['debitos'] ?></td>
-                        <td class="num"><?= (int)$f['creditos'] ?></td>
-                        <td class="num"><?= (int)$f['saldo_deudor'] ?></td>
-                        <td class="num"><?= (int)$f['saldo_acreedor'] ?></td>
-                        <td class="num"><?= (int)$f['activo'] ?></td>
-                        <td class="num"><?= (int)$f['pasivo'] ?></td>
-                        <td class="num"><?= (int)$f['perdida'] ?></td>
-                        <td class="num"><?= (int)$f['ganancia'] ?></td>
-                    </tr>
-                <?php endforeach; ?>
-            </tbody>
-            <tfoot>
-                <tr class="subtotal">
-                    <td colspan="2">Sumas</td>
-                    <td class="num"><?= (int)$subtotales['debitos'] ?></td>
-                    <td class="num"><?= (int)$subtotales['creditos'] ?></td>
-                    <td class="num"><?= (int)$subtotales['saldo_deudor'] ?></td>
-                    <td class="num"><?= (int)$subtotales['saldo_acreedor'] ?></td>
-                    <td class="num"><?= (int)$subtotales['activo'] ?></td>
-                    <td class="num"><?= (int)$subtotales['pasivo'] ?></td>
-                    <td class="num"><?= (int)$subtotales['perdida'] ?></td>
-                    <td class="num"><?= (int)$subtotales['ganancia'] ?></td>
-                </tr>
-                <tr class="resultado">
-                    <td colspan="2"><?= htmlspecialchars($etiquetaRes, ENT_QUOTES, 'UTF-8') ?></td>
-                    <td class="num">0</td>
-                    <td class="num">0</td>
-                    <td class="num">0</td>
-                    <td class="num">0</td>
-                    <td class="num"><?= $esPerdida ? (int)$montoRes : 0 ?></td>
-                    <td class="num"><?= $esUtilidad ? (int)$montoRes : 0 ?></td>
-                    <td class="num"><?= $esUtilidad ? (int)$montoRes : 0 ?></td>
-                    <td class="num"><?= $esPerdida ? (int)$montoRes : 0 ?></td>
-                </tr>
-                <tr class="total">
-                    <td colspan="2">Totales Iguales</td>
-                    <td class="num"><?= (int)$totalesIguales['debitos'] ?></td>
-                    <td class="num"><?= (int)$totalesIguales['creditos'] ?></td>
-                    <td class="num"><?= (int)$totalesIguales['saldo_deudor'] ?></td>
-                    <td class="num"><?= (int)$totalesIguales['saldo_acreedor'] ?></td>
-                    <td class="num"><?= (int)$totalesIguales['activo'] ?></td>
-                    <td class="num"><?= (int)$totalesIguales['pasivo'] ?></td>
-                    <td class="num"><?= (int)$totalesIguales['perdida'] ?></td>
-                    <td class="num"><?= (int)$totalesIguales['ganancia'] ?></td>
-                </tr>
-            </tfoot>
-        </table>
-        </body></html>
-        <?php
-        $html = (string)ob_get_clean();
+        $filasXlsx = $this->encabezadoFilasXlsx('Balance Tributario de 8 Columnas (SII Chile)', $empresa, $periodo);
+        $filasXlsx[] = ['style' => 'header', 'cells' => [
+            'Código', 'Cuenta Contable', 'Sumas: Débitos', 'Sumas: Créditos',
+            'Saldos: Deudor', 'Saldos: Acreedor', 'Inventario: Activo', 'Inventario: Pasivo',
+            'Resultado: Pérdida', 'Resultado: Ganancia',
+        ]];
+
+        foreach ($filas as $f) {
+            $filasXlsx[] = ['style' => 'normal', 'cells' => [
+                (string)$f['codigo'],
+                (string)$f['nombre'],
+                (int)$f['debitos'],
+                (int)$f['creditos'],
+                (int)$f['saldo_deudor'],
+                (int)$f['saldo_acreedor'],
+                (int)$f['activo'],
+                (int)$f['pasivo'],
+                (int)$f['perdida'],
+                (int)$f['ganancia'],
+            ]];
+        }
+
+        $filasXlsx[] = ['style' => 'subtotal', 'cells' => [
+            '', 'Sumas',
+            (int)$subtotales['debitos'], (int)$subtotales['creditos'],
+            (int)$subtotales['saldo_deudor'], (int)$subtotales['saldo_acreedor'],
+            (int)$subtotales['activo'], (int)$subtotales['pasivo'],
+            (int)$subtotales['perdida'], (int)$subtotales['ganancia'],
+        ]];
+
+        $filasXlsx[] = ['style' => 'subtotal', 'cells' => [
+            '', $etiquetaRes,
+            0, 0, 0, 0,
+            $esPerdida ? (int)$montoRes : 0,
+            $esUtilidad ? (int)$montoRes : 0,
+            $esUtilidad ? (int)$montoRes : 0,
+            $esPerdida ? (int)$montoRes : 0,
+        ]];
+
+        $filasXlsx[] = ['style' => 'total', 'cells' => [
+            '', 'Totales Iguales',
+            (int)$totalesIguales['debitos'], (int)$totalesIguales['creditos'],
+            (int)$totalesIguales['saldo_deudor'], (int)$totalesIguales['saldo_acreedor'],
+            (int)$totalesIguales['activo'], (int)$totalesIguales['pasivo'],
+            (int)$totalesIguales['perdida'], (int)$totalesIguales['ganancia'],
+        ]];
 
         return [
-            'filename' => "Balance_8_Columnas_{$slugEmpresa}_{$tagPeriodo}.xls",
-            'mime'     => 'application/vnd.ms-excel; charset=UTF-8',
-            'content'  => $html,
+            'filename' => "Balance_8_Columnas_{$slugEmpresa}_{$tagPeriodo}.xlsx",
+            'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'content'  => $this->construirXlsxNativo('Balance 8 Columnas', $filasXlsx, [14, 34, 16, 16, 16, 16, 16, 16, 16, 16]),
         ];
     }
 
@@ -211,7 +178,7 @@ final class ExportadorReportesService
      *
      * @param array<string, mixed> $empresa
      * @param array<string, mixed> $periodo
-     * @param string               $formato 'xls' o 'csv'
+     * @param string               $formato 'xls' (genera .xlsx nativo) o 'csv'
      * @return array{filename: string, mime: string, content: string}
      */
     public function exportarEstadoResultados(array $empresa, array $periodo, string $formato = 'xls'): array
@@ -261,88 +228,43 @@ final class ExportadorReportesService
             ];
         }
 
-        ob_start();
-        echo $this->encabezadoHtmlExcel('Estado de Resultados (Pérdidas y Ganancias)', $empresa, $periodo, 3);
-        ?>
-        <table border="1" cellspacing="0" cellpadding="4">
-            <thead>
-                <tr class="th-group">
-                    <th>Código</th>
-                    <th>Concepto / Cuenta de Resultado</th>
-                    <th>Monto ($)</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr class="seccion"><td colspan="3">1. INGRESOS DE EXPLOTACIÓN</td></tr>
-                <?php foreach ($ingresos as $item): ?>
-                    <tr>
-                        <td class="txt"><?= htmlspecialchars((string)$item['codigo'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td><?= htmlspecialchars((string)$item['nombre'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td class="num"><?= (int)$item['monto'] ?></td>
-                    </tr>
-                <?php endforeach; ?>
-                <tr class="subtotal">
-                    <td colspan="2">Total Ingresos de Explotación</td>
-                    <td class="num"><?= (int)$resumen['total_ingresos'] ?></td>
-                </tr>
+        $filasXlsx = $this->encabezadoFilasXlsx('Estado de Resultados (Pérdidas y Ganancias)', $empresa, $periodo);
+        $filasXlsx[] = ['style' => 'header', 'cells' => ['Código', 'Concepto / Cuenta de Resultado', 'Monto ($)']];
 
-                <tr class="seccion"><td colspan="3">2. COSTOS DE EXPLOTACIÓN / VENTAS</td></tr>
-                <?php foreach ($costos as $item): ?>
-                    <tr>
-                        <td class="txt"><?= htmlspecialchars((string)$item['codigo'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td><?= htmlspecialchars((string)$item['nombre'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td class="num"><?= (int)$item['monto'] ?></td>
-                    </tr>
-                <?php endforeach; ?>
-                <tr class="subtotal">
-                    <td colspan="2">Total Costos de Explotación</td>
-                    <td class="num"><?= (int)$resumen['total_costos'] ?></td>
-                </tr>
+        $filasXlsx[] = ['style' => 'section', 'cells' => ['', '1. INGRESOS DE EXPLOTACIÓN', '']];
+        foreach ($ingresos as $item) {
+            $filasXlsx[] = ['style' => 'normal', 'cells' => [(string)$item['codigo'], (string)$item['nombre'], (int)$item['monto']]];
+        }
+        $filasXlsx[] = ['style' => 'subtotal', 'cells' => ['', 'Total Ingresos de Explotación', (int)$resumen['total_ingresos']]];
 
-                <tr class="resultado">
-                    <td colspan="2">MARGEN BRUTO (Ingresos - Costos)</td>
-                    <td class="num"><?= (int)$resumen['margen_bruto'] ?></td>
-                </tr>
+        $filasXlsx[] = ['style' => 'section', 'cells' => ['', '2. COSTOS DE EXPLOTACIÓN / VENTAS', '']];
+        foreach ($costos as $item) {
+            $filasXlsx[] = ['style' => 'normal', 'cells' => [(string)$item['codigo'], (string)$item['nombre'], (int)$item['monto']]];
+        }
+        $filasXlsx[] = ['style' => 'subtotal', 'cells' => ['', 'Total Costos de Explotación', (int)$resumen['total_costos']]];
+        $filasXlsx[] = ['style' => 'subtotal', 'cells' => ['', 'MARGEN BRUTO (Ingresos - Costos)', (int)$resumen['margen_bruto']]];
 
-                <tr class="seccion"><td colspan="3">3. GASTOS DE ADMINISTRACIÓN Y VENTAS</td></tr>
-                <?php foreach ($gastos as $item): ?>
-                    <tr>
-                        <td class="txt"><?= htmlspecialchars((string)$item['codigo'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td><?= htmlspecialchars((string)$item['nombre'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td class="num"><?= (int)$item['monto'] ?></td>
-                    </tr>
-                <?php endforeach; ?>
-                <tr class="subtotal">
-                    <td colspan="2">Total Gastos de Administración y Ventas</td>
-                    <td class="num"><?= (int)$resumen['total_gastos'] ?></td>
-                </tr>
-            </tbody>
-            <tfoot>
-                <tr class="total">
-                    <td colspan="2">RESULTADO NETO DEL EJERCICIO (<?= htmlspecialchars($resumen['estado'], ENT_QUOTES, 'UTF-8') ?>)</td>
-                    <td class="num"><?= (int)$resumen['resultado_neto'] ?></td>
-                </tr>
-            </tfoot>
-        </table>
-        </body></html>
-        <?php
-        $html = (string)ob_get_clean();
+        $filasXlsx[] = ['style' => 'section', 'cells' => ['', '3. GASTOS DE ADMINISTRACIÓN Y VENTAS', '']];
+        foreach ($gastos as $item) {
+            $filasXlsx[] = ['style' => 'normal', 'cells' => [(string)$item['codigo'], (string)$item['nombre'], (int)$item['monto']]];
+        }
+        $filasXlsx[] = ['style' => 'subtotal', 'cells' => ['', 'Total Gastos de Administración y Ventas', (int)$resumen['total_gastos']]];
+        $filasXlsx[] = ['style' => 'total', 'cells' => ['', 'RESULTADO NETO DEL EJERCICIO (' . $resumen['estado'] . ')', (int)$resumen['resultado_neto']]];
 
         return [
-            'filename' => "Estado_Resultados_{$slugEmpresa}_{$tagPeriodo}.xls",
-            'mime'     => 'application/vnd.ms-excel; charset=UTF-8',
-            'content'  => $html,
+            'filename' => "Estado_Resultados_{$slugEmpresa}_{$tagPeriodo}.xlsx",
+            'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'content'  => $this->construirXlsxNativo('Estado de Resultados', $filasXlsx, [16, 46, 18]),
         ];
     }
 
     /**
-     * Genera la exportación del Libro Mayor analítico (todas las cuentas con movimiento
-     * o una cuenta específica).
+     * Genera la exportación del Libro Mayor analítico.
      *
      * @param array<string, mixed> $empresa
      * @param array<string, mixed> $periodo
      * @param int|null             $cuentaFiltroId
-     * @param string               $formato 'xls' o 'csv'
+     * @param string               $formato 'xls' (genera .xlsx nativo) o 'csv'
      * @return array{filename: string, mime: string, content: string}
      */
     public function exportarLibroMayor(
@@ -423,59 +345,220 @@ final class ExportadorReportesService
             ];
         }
 
-        ob_start();
-        echo $this->encabezadoHtmlExcel('Libro Mayor Analítico', $empresa, $periodo, 6);
+        $filasXlsx = $this->encabezadoFilasXlsx('Libro Mayor Analítico (SII Chile)', $empresa, $periodo);
+
         foreach ($mayores as $m) {
             $cta = $m['cuenta'];
-            ?>
-            <table border="1" cellspacing="0" cellpadding="4" style="margin-bottom: 16px;">
-                <thead>
-                    <tr class="seccion">
-                        <td colspan="6">
-                            CUENTA: <?= htmlspecialchars((string)$cta['codigo'] . ' - ' . (string)$cta['nombre'], ENT_QUOTES, 'UTF-8') ?>
-                            (<?= htmlspecialchars((string)$cta['tipo'] . ' / ' . (string)$cta['naturaleza'], ENT_QUOTES, 'UTF-8') ?>)
-                        </td>
-                    </tr>
-                    <tr class="th-sub">
-                        <th>Fecha</th>
-                        <th>Asiento</th>
-                        <th>Glosa / Detalle</th>
-                        <th>Debe</th>
-                        <th>Haber</th>
-                        <th>Saldo</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($m['movimientos'] as $mov): ?>
-                        <tr>
-                            <td><?= htmlspecialchars((string)$mov['fecha'], ENT_QUOTES, 'UTF-8') ?></td>
-                            <td>#<?= (int)$mov['numero_asiento'] ?></td>
-                            <td><?= htmlspecialchars((string)$mov['glosa'], ENT_QUOTES, 'UTF-8') ?></td>
-                            <td class="num"><?= (int)$mov['debe'] ?></td>
-                            <td class="num"><?= (int)$mov['haber'] ?></td>
-                            <td class="num"><?= (int)$mov['saldo_acumulado'] ?></td>
-                        </tr>
-                    <?php endforeach; ?>
-                </tbody>
-                <tfoot>
-                    <tr class="subtotal">
-                        <td colspan="3">Totales Cuenta <?= htmlspecialchars((string)$cta['codigo'], ENT_QUOTES, 'UTF-8') ?></td>
-                        <td class="num"><?= (int)$m['totales']['debe'] ?></td>
-                        <td class="num"><?= (int)$m['totales']['haber'] ?></td>
-                        <td class="num"><?= (int)$m['totales']['saldo_final'] ?></td>
-                    </tr>
-                </tfoot>
-            </table>
-            <?php
+            $filasXlsx[] = ['style' => 'section', 'cells' => [
+                (string)$cta['codigo'],
+                (string)$cta['nombre'] . ' (' . $cta['tipo'] . ' / ' . $cta['naturaleza'] . ')',
+                '', '', '', '',
+            ]];
+            $filasXlsx[] = ['style' => 'header', 'cells' => ['Fecha', 'Asiento', 'Glosa / Detalle', 'Debe', 'Haber', 'Saldo']];
+
+            foreach ($m['movimientos'] as $mov) {
+                $filasXlsx[] = ['style' => 'normal', 'cells' => [
+                    (string)$mov['fecha'],
+                    '#' . (int)$mov['numero_asiento'],
+                    (string)$mov['glosa'],
+                    (int)$mov['debe'],
+                    (int)$mov['haber'],
+                    (int)$mov['saldo_acumulado'],
+                ]];
+            }
+
+            $filasXlsx[] = ['style' => 'subtotal', 'cells' => [
+                '',
+                'Totales ' . $cta['codigo'],
+                'Saldo ' . $m['totales']['tipo_saldo'],
+                (int)$m['totales']['debe'],
+                (int)$m['totales']['haber'],
+                (int)$m['totales']['saldo_final'],
+            ]];
+            $filasXlsx[] = ['style' => 'meta', 'cells' => ['']];
         }
-        echo '</body></html>';
-        $html = (string)ob_get_clean();
 
         return [
-            'filename' => "Libro_Mayor_{$slugEmpresa}_{$tagPeriodo}.xls",
-            'mime'     => 'application/vnd.ms-excel; charset=UTF-8',
-            'content'  => $html,
+            'filename' => "Libro_Mayor_{$slugEmpresa}_{$tagPeriodo}.xlsx",
+            'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'content'  => $this->construirXlsxNativo('Libro Mayor', $filasXlsx, [14, 18, 40, 16, 16, 16]),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $empresa
+     * @param array<string, mixed> $periodo
+     * @return array<int, array{style: string, cells: array<int, string|int>}>
+     */
+    private function encabezadoFilasXlsx(string $titulo, array $empresa, array $periodo): array
+    {
+        $perTxt = sprintf('%02d/%04d', (int)$periodo['mes'], (int)$periodo['anio']);
+        return [
+            ['style' => 'title', 'cells' => [$titulo]],
+            ['style' => 'meta', 'cells' => ['Empresa:', (string)$empresa['razon_social'], 'RUT:', (string)$empresa['rut']]],
+            ['style' => 'meta', 'cells' => ['Régimen:', (string)($empresa['regimen_tributario'] ?? ''), 'Período:', $perTxt]],
+            ['style' => 'meta', 'cells' => ['']],
+        ];
+    }
+
+    /**
+     * Construye un libro .xlsx OpenXML nativo usando ZipArchive sin dependencias externas.
+     *
+     * @param string                                                         $nombreHoja
+     * @param array<int, array{style: string, cells: array<int, string|int>}> $filas
+     * @param array<int, int>                                                $anchosColumnas
+     */
+    private function construirXlsxNativo(string $nombreHoja, array $filas, array $anchosColumnas = []): string
+    {
+        if (!class_exists('ZipArchive')) {
+            throw new RuntimeException('La extensión PHP ZipArchive es requerida para exportar en formato .xlsx.');
+        }
+
+        $tmpFile = tempnam(sys_get_temp_dir(), 'xlsx_');
+        if ($tmpFile === false) {
+            throw new RuntimeException('No se pudo crear archivo temporal para exportación Excel.');
+        }
+
+        $zip = new ZipArchive();
+        if ($zip->open($tmpFile, ZipArchive::OVERWRITE) !== true) {
+            @unlink($tmpFile);
+            throw new RuntimeException('No se pudo inicializar paquete OpenXML (.xlsx).');
+        }
+
+        $colsXml = '';
+        if (!empty($anchosColumnas)) {
+            $colsXml .= '<cols>';
+            foreach ($anchosColumnas as $idx => $ancho) {
+                $colNum = $idx + 1;
+                $colsXml .= '<col min="' . $colNum . '" max="' . $colNum . '" width="' . $ancho . '" customWidth="1"/>';
+            }
+            $colsXml .= '</cols>';
+        }
+
+        $sheetRowsXml = '';
+        foreach ($filas as $rIdx => $fila) {
+            $rowNum = $rIdx + 1;
+            $estilo = $fila['style'] ?? 'normal';
+            $sheetRowsXml .= '<row r="' . $rowNum . '">';
+
+            foreach ($fila['cells'] as $cIdx => $valor) {
+                $colLetra = $this->indiceAColumnaExcel($cIdx);
+                $ref      = $colLetra . $rowNum;
+
+                if (is_int($valor)) {
+                    $styleId = match ($estilo) {
+                        'subtotal' => 4,
+                        'total'    => 6,
+                        default    => 2,
+                    };
+                    $sheetRowsXml .= '<c r="' . $ref . '" s="' . $styleId . '"><v>' . $valor . '</v></c>';
+                } else {
+                    $styleId = match ($estilo) {
+                        'title'    => 7,
+                        'header'   => 1,
+                        'section'  => 8,
+                        'subtotal' => 3,
+                        'total'    => 5,
+                        default    => 0,
+                    };
+                    $textoEsc = htmlspecialchars((string)$valor, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+                    $sheetRowsXml .= '<c r="' . $ref . '" t="inlineStr" s="' . $styleId . '"><is><t>' . $textoEsc . '</t></is></c>';
+                }
+            }
+            $sheetRowsXml .= '</row>';
+        }
+
+        $hojaEsc = htmlspecialchars(substr($nombreHoja, 0, 31), ENT_XML1 | ENT_QUOTES, 'UTF-8');
+
+        $contentTypes = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            . '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            . '<Default Extension="xml" ContentType="application/xml"/>'
+            . '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            . '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            . '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            . '</Types>';
+
+        $rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            . '</Relationships>';
+
+        $workbook = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            . '<sheets><sheet name="' . $hojaEsc . '" sheetId="1" r:id="rId1"/></sheets>'
+            . '</workbook>';
+
+        $workbookRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            . '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            . '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+            . '</Relationships>';
+
+        $styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0"/></numFmts>'
+            . '<fonts count="4">'
+            . '<font><sz val="10"/><name val="Calibri"/></font>'
+            . '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+            . '<font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>'
+            . '<font><b/><sz val="13"/><color rgb="FF0F172A"/><name val="Calibri"/></font>'
+            . '</fonts>'
+            . '<fills count="5">'
+            . '<fill><patternFill patternType="none"/></fill>'
+            . '<fill><patternFill patternType="gray125"/></fill>'
+            . '<fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>'
+            . '<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>'
+            . '<fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>'
+            . '</fills>'
+            . '<borders count="2">'
+            . '<border/>'
+            . '<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom></border>'
+            . '</borders>'
+            . '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            . '<cellXfs count="9">'
+            . '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+            . '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
+            . '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>'
+            . '<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
+            . '<xf numFmtId="164" fontId="2" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>'
+            . '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
+            . '<xf numFmtId="164" fontId="1" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>'
+            . '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+            . '<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
+            . '</cellXfs>'
+            . '</styleSheet>';
+
+        $sheet1 = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . $colsXml
+            . '<sheetData>' . $sheetRowsXml . '</sheetData>'
+            . '</worksheet>';
+
+        $zip->addFromString('[Content_Types].xml', $contentTypes);
+        $zip->addFromString('_rels/.rels', $rels);
+        $zip->addFromString('xl/workbook.xml', $workbook);
+        $zip->addFromString('xl/_rels/workbook.xml.rels', $workbookRels);
+        $zip->addFromString('xl/styles.xml', $styles);
+        $zip->addFromString('xl/worksheets/sheet1.xml', $sheet1);
+        $zip->close();
+
+        $contenido = (string)file_get_contents($tmpFile);
+        @unlink($tmpFile);
+
+        return $contenido;
+    }
+
+    private function indiceAColumnaExcel(int $indice): string
+    {
+        $letra = '';
+        $n = $indice + 1;
+        while ($n > 0) {
+            $resto = ($n - 1) % 26;
+            $letra = chr(65 + $resto) . $letra;
+            $n = intdiv($n - 1, 26);
+        }
+        return $letra;
     }
 
     /**
@@ -488,7 +571,6 @@ final class ExportadorReportesService
             throw new RuntimeException('No se pudo inicializar buffer CSV.');
         }
 
-        // BOM UTF-8 para compatibilidad nativa con Microsoft Excel en español
         fwrite($fp, "\xEF\xBB\xBF");
 
         foreach ($filas as $fila) {
@@ -500,47 +582,6 @@ final class ExportadorReportesService
         fclose($fp);
 
         return $csv;
-    }
-
-    /**
-     * @param array<string, mixed> $empresa
-     * @param array<string, mixed> $periodo
-     */
-    private function encabezadoHtmlExcel(string $tituloReporte, array $empresa, array $periodo, int $colspan): string
-    {
-        $razon   = htmlspecialchars((string)$empresa['razon_social'], ENT_QUOTES, 'UTF-8');
-        $rut     = htmlspecialchars((string)$empresa['rut'], ENT_QUOTES, 'UTF-8');
-        $giro    = htmlspecialchars((string)($empresa['giro'] ?? ''), ENT_QUOTES, 'UTF-8');
-        $regimen = htmlspecialchars((string)($empresa['regimen_tributario'] ?? ''), ENT_QUOTES, 'UTF-8');
-        $perTxt  = sprintf('%02d/%04d', (int)$periodo['mes'], (int)$periodo['anio']);
-        $titulo  = htmlspecialchars($tituloReporte, ENT_QUOTES, 'UTF-8');
-
-        return <<<HTML
-<!DOCTYPE html>
-<html lang="es-CL">
-<head>
-<meta charset="UTF-8">
-<style>
-    body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; }
-    table { border-collapse: collapse; width: 100%; }
-    th, td { border: 1px solid #cbd5e1; padding: 5px 7px; }
-    .th-group th { background-color: #1e293b; color: #ffffff; font-weight: bold; text-align: center; }
-    .th-sub th { background-color: #334155; color: #ffffff; font-weight: bold; text-align: center; }
-    .seccion td { background-color: #e2e8f0; font-weight: bold; }
-    .subtotal td { background-color: #f1f5f9; font-weight: bold; }
-    .resultado td { background-color: #dbeafe; font-weight: bold; }
-    .total td { background-color: #1e293b; color: #ffffff; font-weight: bold; }
-    .num { text-align: right; mso-number-format:"\#\,\#\#0"; }
-    .txt { mso-number-format:"\@"; }
-</style>
-</head>
-<body>
-<table border="0" cellspacing="0" cellpadding="3" style="margin-bottom: 10px;">
-    <tr><td colspan="{$colspan}" style="font-size: 14px; font-weight: bold; border: none;">{$titulo}</td></tr>
-    <tr><td colspan="{$colspan}" style="border: none;"><strong>Empresa:</strong> {$razon} &nbsp;|&nbsp; <strong>RUT:</strong> {$rut}</td></tr>
-    <tr><td colspan="{$colspan}" style="border: none;"><strong>Giro:</strong> {$giro} &nbsp;|&nbsp; <strong>Régimen:</strong> {$regimen} &nbsp;|&nbsp; <strong>Período:</strong> {$perTxt}</td></tr>
-</table>
-HTML;
     }
 
     private function slugArchivo(string $rut): string
