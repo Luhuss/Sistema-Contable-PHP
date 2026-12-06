@@ -454,13 +454,26 @@ class LibroComprasVentasService
 
             $this->auditoriaService->registrarEvento(
                 $empresaId,
-                'UPDATE_EDICION',
+                'UPDATE_ANULACION',
+                'libro_compras_ventas',
+                $documentoId,
+                [
+                    'motivo'              => 'Reemplazado por edición de documento',
+                    'asiento_anterior_id' => $asientoAnteriorId,
+                    'contraasiento_id'    => $contraasientoId,
+                    'nuevo_documento_id'  => $nuevoDocumentoId,
+                    'usuario_id'          => $usuarioId,
+                ]
+            );
+
+            $this->auditoriaService->registrarEvento(
+                $empresaId,
+                'INSERT',
                 'libro_compras_ventas',
                 $nuevoDocumentoId,
                 [
+                    'origen'               => 'EDICION_DTE',
                     'documento_anulado_id' => $documentoId,
-                    'asiento_anterior_id'  => $asientoAnteriorId,
-                    'contraasiento_id'     => $contraasientoId,
                     'nuevo_asiento_id'     => $nuevoAsientoId,
                     'folio'                => $folio,
                     'monto_total'          => $desglose['monto_total'],
