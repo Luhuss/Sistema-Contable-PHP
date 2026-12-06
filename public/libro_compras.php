@@ -299,6 +299,7 @@ $nombresDte = [
         <a href="libro_compras.php?tipo=TODOS" class="btn <?= $filtroOperacion === 'TODOS' ? 'btn-primario' : 'btn-secundario' ?> btn-sm">Todos</a>
         <a href="libro_compras.php?tipo=COMPRA" class="btn <?= $filtroOperacion === 'COMPRA' ? 'btn-primario' : 'btn-secundario' ?> btn-sm">Libro Compras</a>
         <a href="libro_compras.php?tipo=VENTA" class="btn <?= $filtroOperacion === 'VENTA' ? 'btn-primario' : 'btn-secundario' ?> btn-sm">Libro Ventas</a>
+        <button type="button" onclick="window.print()" class="btn btn-secundario btn-sm">Imprimir / PDF</button>
     </div>
 </div>
 
@@ -768,6 +769,28 @@ $nombresDte = [
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
+                    <tfoot>
+                        <?php
+                        $totExento = 0; $totNeto = 0; $totIva = 0; $totTotal = 0;
+                        foreach ($documentosRcv as $d) {
+                            if (($d[estado] ?? VIGENTE) !== VIGENTE) continue;
+                            $op = ((int)$d[tipo_documento_sii] === 61) ? bcsub : bcadd;
+                            $totExento = $op($totExento, bcadd((string)$d[monto_exento], 0, 0), 0);
+                            $totNeto   = $op($totNeto, bcadd((string)$d[monto_neto], 0, 0), 0);
+                            $totIva    = $op($totIva, bcadd((string)$d[monto_iva], 0, 0), 0);
+                            $totTotal  = $op($totTotal, bcadd((string)$d[monto_total], 0, 0), 0);
+                        }
+                        ?>
+                        <tr style="font-weight: 700; background: #f8fafc; border-top: 2px solid var(--border);">
+                            <td colspan="4">Totales Documentos Vigentes (<?= e($filtroOperacion) ?>)</td>
+                            <td class="num"><?= e(formatoClp($totExento)) ?></td>
+                            <td class="num"><?= e(formatoClp($totNeto)) ?></td>
+                            <td class="num"><?= e(formatoClp($totIva)) ?></td>
+                            <td class="num"><?= e(formatoClp($totTotal)) ?></td>
+                            <td>&mdash;</td>
+                            <td class="no-print">&mdash;</td>
+                        </tr>
+                    </tfoot>
                 </table>
             </div>
         <?php endif; ?>
