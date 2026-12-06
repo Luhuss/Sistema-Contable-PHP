@@ -31,6 +31,8 @@ if (!in_array($filtroOperacion, ['TODOS', 'COMPRA', 'VENTA'], true)) {
     $filtroOperacion = 'TODOS';
 }
 
+$editarId = isset($_GET['editar']) ? (int)$_GET['editar'] : 0;
+
 $previewCsv = null;
 if (
     isset($_SESSION['rcv_csv_preview'])
@@ -125,14 +127,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             redirigir('libro_compras.php?tipo=' . urlencode($filtroOperacion));
         }
 
-        if ($accion === 'registrar_dte') {
+        if ($accion === 'registrar_dte' || $accion === 'editar_dte') {
             if (($periodoActivo['estado'] ?? '') !== 'ABIERTO') {
-                throw new RuntimeException('No se pueden registrar documentos en un período fiscal CERRADO.');
+                throw new RuntimeException('No se pueden modificar documentos en un período fiscal CERRADO.');
             }
 
             $modoIngreso = strtoupper(trim((string)($_POST['modo_ingreso'] ?? 'BRUTO')));
             if ($modoIngreso === 'TOTAL') {
                 $modoIngreso = 'BRUTO';
+            }
+
+            $cuentasItems = $_POST['item_cuenta_id'] ?? [];
+            $montosItems  = $_POST['item_monto'] ?? [];
+            $lineasImputacion = [];
+
+            if (is_array($cuentasItems) && is_array($montosItems)) {
+                $max = max(count($cuentasItems), count($montosItems));
+                for ($i = 0; $i < $max; $i++) {
+                    $ctaId = (int)($cuentasItems[$i] ?? 0);
+                    $monto = trim((string)($montosItems[$i] ?? '0'));
+                    if ($ctaId > 0 || (is_numeric($monto) && (float)$monto > 0)) {
+                        $lineasImputacion[] = [
+                            'cuenta_id' => $ctaId,
+                            'monto'     => $monto === '' ? '0' : $monto,
+                        ];
+                    }
+                }
+            }
+
+            if (empty($lineasImputacion)) {
+                throw new RuntimeException('Debe ingresar al menos una línea de imputación contable con cuenta y monto mayor a cero.');
             }
 
             $datosDte = [
@@ -156,22 +180,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 'monto_impuesto_adicional'      => trim((string)($_POST['monto_impuesto_adicional'] ?? '0')) ?: '0',
                 'glosa'                         => trim((string)($_POST['glosa'] ?? '')),
                 'cuenta_contraparte_id'         => (int)($_POST['cuenta_contraparte_id'] ?? 0),
-                'cuenta_resultado_id'           => (int)($_POST['cuenta_resultado_id'] ?? 0),
+                'cuenta_resultado_id'           => (int)($lineasImputacion[0]['cuenta_id'] ?? 0),
+                'lineas_imputacion'             => $lineasImputacion,
                 'cuenta_iva_id'                 => !empty($_POST['cuenta_iva_id']) ? (int)$_POST['cuenta_iva_id'] : null,
                 'cuenta_impuesto_adicional_id'  => !empty($_POST['cuenta_impuesto_adicional_id']) ? (int)$_POST['cuenta_impuesto_adicional_id'] : null,
                 'usuario_id'                    => $usuarioId,
             ];
 
-            $resultado = $rcvService->registrarDocumento($empresaId, $periodoId, $datosDte);
-            unset($_SESSION['old_dte']);
+            if ($accion === 'editar_dte') {
+                $docEditId = (int)($_POST['documento_id'] ?? 0);
+                $resultado = $rcvService->editarDocumento($empresaId, $periodoId, $docEditId, $datosDte);
+                unset($_SESSION['old_dte']);
 
-            $_SESSION['flash_exito'] = sprintf(
-                'DTE Tipo %d Folio N° %d contabilizado correctamente (Doc #%d / Asiento #%d).',
-                $datosDte['tipo_documento_sii'],
-                $datosDte['folio'],
-                $resultado['documento_id'],
-                $resultado['asiento_id']
-            );
+                $_SESSION['flash_exito'] = sprintf(
+                    'DTE Tipo %d Folio N° %d actualizado correctamente (Reverso emitido + Nuevo Asiento #%d).',
+                    $datosDte['tipo_documento_sii'],
+                    $datosDte['folio'],
+                    $resultado['asiento_id']
+                );
+            } else {
+                $resultado = $rcvService->registrarDocumento($empresaId, $periodoId, $datosDte);
+                unset($_SESSION['old_dte']);
+
+                $_SESSION['flash_exito'] = sprintf(
+                    'DTE Tipo %d Folio N° %d contabilizado correctamente (%d línea(s) / Asiento #%d).',
+                    $datosDte['tipo_documento_sii'],
+                    $datosDte['folio'],
+                    count($lineasImputacion),
+                    $resultado['asiento_id']
+                );
+            }
+
             redirigir('libro_compras.php?tipo=' . urlencode($datosDte['tipo_operacion']));
         }
 
@@ -185,11 +224,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             redirigir('libro_compras.php?tipo=' . urlencode($filtroOperacion));
         }
     } catch (Throwable $e) {
-        if (($accion ?? '') === 'registrar_dte') {
+        $accionErr = (string)($_POST['accion'] ?? '');
+        if ($accionErr === 'registrar_dte' || $accionErr === 'editar_dte') {
             $_SESSION['old_dte'] = $_POST;
         }
         $_SESSION['flash_error'] = $e->getMessage();
-        redirigir('libro_compras.php?tipo=' . urlencode($filtroOperacion));
+        $urlRedir = 'libro_compras.php?tipo=' . urlencode($filtroOperacion);
+        if ($accionErr === 'editar_dte' && !empty($_POST['documento_id'])) {
+            $urlRedir .= '&editar=' . (int)$_POST['documento_id'];
+        }
+        redirigir($urlRedir);
     }
 }
 
@@ -220,6 +264,14 @@ $oldDte = [];
 if (isset($_SESSION['old_dte']) && is_array($_SESSION['old_dte'])) {
     $oldDte = $_SESSION['old_dte'];
     unset($_SESSION['old_dte']);
+}
+
+$docEnEdicion = null;
+if ($editarId > 0 && $empresaId > 0) {
+    $docEnEdicion = $rcvService->obtenerDocumentoConDetalle($empresaId, $editarId);
+    if ($docEnEdicion === null || ($docEnEdicion['estado'] ?? '') !== 'VIGENTE') {
+        $docEnEdicion = null;
+    }
 }
 
 $nombresDte = [
@@ -369,8 +421,8 @@ $nombresDte = [
         </div>
     <?php endif; ?>
 
-    <!-- Importación Masiva CSV SII -->
-    <?php if ($periodoActivo['estado'] === 'ABIERTO'): ?>
+    <!-- Importación Masiva CSV SII (oculta mientras se edita un DTE individual) -->
+    <?php if ($periodoActivo['estado'] === 'ABIERTO' && $docEnEdicion === null): ?>
         <div class="card no-print">
             <h2 class="card-titulo">Importar Registro Masivo CSV desde SII (RCV)</h2>
 
@@ -378,7 +430,7 @@ $nombresDte = [
                 <?= campoCsrf() ?>
                 <input type="hidden" name="accion" value="previsualizar_csv">
 
-                <div class="form-grid">
+                <div class="form-grid" style="align-items: end;">
                     <div class="campo">
                         <label for="csv_tipo_operacion">Libro del Archivo CSV *</label>
                         <select id="csv_tipo_operacion" name="csv_tipo_operacion" required>
@@ -433,27 +485,76 @@ $nombresDte = [
                 </div>
             </form>
         </div>
+    <?php endif; ?>
 
-        <!-- Formulario Registro DTE Individual -->
-        <div class="card no-print">
-            <h2 class="card-titulo">Registrar Documento Tributario Electrónico (DTE Individual)</h2>
-            <?php
-            $valOp   = strtoupper((string)($oldDte['tipo_operacion'] ?? ($filtroOperacion === 'VENTA' ? 'VENTA' : 'COMPRA')));
-            $valTipo = (int)($oldDte['tipo_documento_sii'] ?? 33);
-            $valModo = strtoupper((string)($oldDte['modo_ingreso'] ?? 'BRUTO'));
-            $valCtaP = (int)($oldDte['cuenta_contraparte_id'] ?? 0);
-            $valCtaR = (int)($oldDte['cuenta_resultado_id'] ?? 0);
-            $valCtaI = (int)($oldDte['cuenta_iva_id'] ?? 0);
-            ?>
+    <!-- Formulario Registro / Edición DTE Individual Multi-Ítem -->
+    <?php if ($periodoActivo['estado'] === 'ABIERTO'): ?>
+        <?php
+        $esEdicion = ($docEnEdicion !== null);
+        $fuente = !empty($oldDte) ? $oldDte : ($esEdicion ? [
+            'tipo_operacion'           => $docEnEdicion['tipo_operacion'],
+            'tipo_documento_sii'       => $docEnEdicion['tipo_documento_sii'],
+            'folio'                    => $docEnEdicion['folio'],
+            'fecha_emision'            => $docEnEdicion['fecha_emision'],
+            'rut_contraparte'          => $docEnEdicion['rut_contraparte'],
+            'razon_social_contraparte' => $docEnEdicion['razon_social_contraparte'],
+            'modo_ingreso'             => 'DESGLOSADO',
+            'monto_total'              => bcadd((string)$docEnEdicion['monto_total'], '0', 0),
+            'monto_neto'               => bcadd((string)$docEnEdicion['monto_neto'], '0', 0),
+            'monto_exento'             => bcadd((string)$docEnEdicion['monto_exento'], '0', 0),
+            'monto_iva'                => bcadd((string)$docEnEdicion['monto_iva'], '0', 0),
+            'iva_no_recuperable'       => bcadd((string)$docEnEdicion['iva_no_recuperable'], '0', 0),
+            'cuenta_contraparte_id'    => $docEnEdicion['cuenta_contraparte_id'],
+            'cuenta_iva_id'            => $docEnEdicion['cuenta_iva_id'],
+            'glosa'                    => $docEnEdicion['glosa'],
+        ] : []);
 
-            <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>">
+        $valOp   = strtoupper((string)($fuente['tipo_operacion'] ?? ($filtroOperacion === 'VENTA' ? 'VENTA' : 'COMPRA')));
+        $valTipo = (int)($fuente['tipo_documento_sii'] ?? 33);
+        $valModo = strtoupper((string)($fuente['modo_ingreso'] ?? 'BRUTO'));
+        $valCtaP = (int)($fuente['cuenta_contraparte_id'] ?? 0);
+        $valCtaI = (int)($fuente['cuenta_iva_id'] ?? 0);
+
+        $itemsFormulario = [];
+        if (!empty($oldDte['item_cuenta_id']) && is_array($oldDte['item_cuenta_id'])) {
+            foreach ($oldDte['item_cuenta_id'] as $idx => $ctaId) {
+                $itemsFormulario[] = [
+                    'cuenta_id' => (int)$ctaId,
+                    'monto'     => (string)($oldDte['item_monto'][$idx] ?? '0'),
+                ];
+            }
+        } elseif ($esEdicion && !empty($docEnEdicion['lineas_imputacion'])) {
+            $itemsFormulario = $docEnEdicion['lineas_imputacion'];
+        } else {
+            $itemsFormulario = [['cuenta_id' => 0, 'monto' => '0']];
+        }
+        ?>
+
+        <div class="card no-print" id="form-dte-card" style="<?= $esEdicion ? 'border-left: 4px solid #d97706;' : '' ?>">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <h2 class="card-titulo" style="margin: 0;">
+                    <?php if ($esEdicion): ?>
+                        Editando DTE <?= (int)$docEnEdicion['tipo_documento_sii'] ?> Folio N° <?= (int)$docEnEdicion['folio'] ?>
+                    <?php else: ?>
+                        Registrar Documento Tributario Electrónico (DTE Individual)
+                    <?php endif; ?>
+                </h2>
+                <?php if ($esEdicion): ?>
+                    <a href="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" class="btn btn-secundario btn-sm">Cancelar Edición</a>
+                <?php endif; ?>
+            </div>
+
+            <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" id="form-dte">
                 <?= campoCsrf() ?>
-                <input type="hidden" name="accion" value="registrar_dte">
+                <input type="hidden" name="accion" value="<?= $esEdicion ? 'editar_dte' : 'registrar_dte' ?>">
+                <?php if ($esEdicion): ?>
+                    <input type="hidden" name="documento_id" value="<?= (int)$docEnEdicion['id'] ?>">
+                <?php endif; ?>
 
                 <div class="form-grid" style="align-items: end;">
                     <div class="campo">
                         <label for="tipo_operacion">Libro / Operación *</label>
-                        <select id="tipo_operacion" name="tipo_operacion" required>
+                        <select id="tipo_operacion" name="tipo_operacion" onchange="recalcularItemsDte()" required>
                             <option value="COMPRA" <?= $valOp === 'COMPRA' ? 'selected' : '' ?>>COMPRA (Proveedor)</option>
                             <option value="VENTA" <?= $valOp === 'VENTA' ? 'selected' : '' ?>>VENTA (Cliente)</option>
                         </select>
@@ -461,7 +562,7 @@ $nombresDte = [
 
                     <div class="campo">
                         <label for="tipo_documento_sii">Tipo Documento SII *</label>
-                        <select id="tipo_documento_sii" name="tipo_documento_sii" required>
+                        <select id="tipo_documento_sii" name="tipo_documento_sii" onchange="recalcularItemsDte()" required>
                             <?php foreach ($nombresDte as $cod => $desc): ?>
                                 <option value="<?= $cod ?>" <?= $valTipo === $cod ? 'selected' : '' ?>><?= e($desc) ?></option>
                             <?php endforeach; ?>
@@ -470,22 +571,22 @@ $nombresDte = [
 
                     <div class="campo">
                         <label for="folio">Folio DTE *</label>
-                        <input type="number" id="folio" name="folio" min="1" placeholder="Ej: 1045" value="<?= e((string)($oldDte['folio'] ?? '')) ?>" required>
+                        <input type="number" id="folio" name="folio" min="1" placeholder="Ej: 1045" value="<?= e((string)($fuente['folio'] ?? '')) ?>" required>
                     </div>
 
                     <div class="campo">
                         <label for="fecha_emision">Fecha Emisión *</label>
-                        <input type="date" id="fecha_emision" name="fecha_emision" value="<?= e((string)($oldDte['fecha_emision'] ?? $fechaPorDefecto)) ?>" required>
+                        <input type="date" id="fecha_emision" name="fecha_emision" value="<?= e((string)($fuente['fecha_emision'] ?? $fechaPorDefecto)) ?>" required>
                     </div>
 
                     <div class="campo">
                         <label for="rut_contraparte">RUT Emisor / Receptor *</label>
-                        <input type="text" id="rut_contraparte" name="rut_contraparte" placeholder="76.543.210-K" value="<?= e((string)($oldDte['rut_contraparte'] ?? '')) ?>" required>
+                        <input type="text" id="rut_contraparte" name="rut_contraparte" placeholder="76.543.210-K" value="<?= e((string)($fuente['rut_contraparte'] ?? '')) ?>" required>
                     </div>
 
                     <div class="campo">
                         <label for="razon_social_contraparte">Razón Social Contraparte *</label>
-                        <input type="text" id="razon_social_contraparte" name="razon_social_contraparte" placeholder="Proveedor / Cliente SpA" value="<?= e((string)($oldDte['razon_social_contraparte'] ?? '')) ?>" required>
+                        <input type="text" id="razon_social_contraparte" name="razon_social_contraparte" placeholder="Proveedor / Cliente SpA" value="<?= e((string)($fuente['razon_social_contraparte'] ?? '')) ?>" required>
                     </div>
 
                     <div class="campo">
@@ -498,27 +599,27 @@ $nombresDte = [
 
                     <div class="campo" id="grupo-monto-total">
                         <label for="monto_total">Monto Total Bruto ($) *</label>
-                        <input type="number" id="monto_total" name="monto_total" min="0" step="1" value="<?= e((string)($oldDte['monto_total'] ?? '0')) ?>">
+                        <input type="number" id="monto_total" name="monto_total" min="0" step="1" value="<?= e((string)($fuente['monto_total'] ?? '0')) ?>" oninput="recalcularItemsDte(true)">
                     </div>
 
                     <div class="campo" id="grupo-monto-neto" style="display: none;">
                         <label for="monto_neto">Monto Neto Afecto ($)</label>
-                        <input type="number" id="monto_neto" name="monto_neto" min="0" step="1" value="<?= e((string)($oldDte['monto_neto'] ?? '0')) ?>">
+                        <input type="number" id="monto_neto" name="monto_neto" min="0" step="1" value="<?= e((string)($fuente['monto_neto'] ?? '0')) ?>" oninput="recalcularItemsDte(true)">
                     </div>
 
                     <div class="campo">
                         <label for="monto_exento">Monto Exento ($)</label>
-                        <input type="number" id="monto_exento" name="monto_exento" min="0" step="1" value="<?= e((string)($oldDte['monto_exento'] ?? '0')) ?>">
+                        <input type="number" id="monto_exento" name="monto_exento" min="0" step="1" value="<?= e((string)($fuente['monto_exento'] ?? '0')) ?>" oninput="recalcularItemsDte(true)">
                     </div>
 
                     <div class="campo" id="grupo-monto-iva" style="display: none;">
                         <label for="monto_iva">Monto IVA 19% ($)</label>
-                        <input type="number" id="monto_iva" name="monto_iva" min="0" step="1" placeholder="Auto 19% si vacío" value="<?= e((string)($oldDte['monto_iva'] ?? '')) ?>">
+                        <input type="number" id="monto_iva" name="monto_iva" min="0" step="1" placeholder="Auto 19% si vacío" value="<?= e((string)($fuente['monto_iva'] ?? '')) ?>" oninput="recalcularItemsDte(true)">
                     </div>
 
                     <div class="campo">
                         <label for="iva_no_recuperable">IVA No Recuperable ($)</label>
-                        <input type="number" id="iva_no_recuperable" name="iva_no_recuperable" min="0" step="1" value="<?= e((string)($oldDte['iva_no_recuperable'] ?? '0')) ?>">
+                        <input type="number" id="iva_no_recuperable" name="iva_no_recuperable" min="0" step="1" value="<?= e((string)($fuente['iva_no_recuperable'] ?? '0')) ?>" oninput="recalcularItemsDte(true)">
                     </div>
 
                     <div class="campo">
@@ -526,17 +627,7 @@ $nombresDte = [
                         <select id="cuenta_contraparte_id" name="cuenta_contraparte_id" required>
                             <option value="">-- Seleccione Cuenta --</option>
                             <?php foreach ($cuentasImputables as $cta): ?>
-                                <option value="<?= (int)$cta['id'] ?>"><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-
-                    <div class="campo">
-                        <label for="cuenta_resultado_id">Cuenta Resultado / Activo (Gasto/Ingreso) *</label>
-                        <select id="cuenta_resultado_id" name="cuenta_resultado_id" required>
-                            <option value="">-- Seleccione Cuenta --</option>
-                            <?php foreach ($cuentasImputables as $cta): ?>
-                                <option value="<?= (int)$cta['id'] ?>"><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
+                                <option value="<?= (int)$cta['id'] ?>" <?= $valCtaP === (int)$cta['id'] ? 'selected' : '' ?>><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -546,19 +637,69 @@ $nombresDte = [
                         <select id="cuenta_iva_id" name="cuenta_iva_id">
                             <option value="">-- Sin IVA / Exento --</option>
                             <?php foreach ($cuentasImputables as $cta): ?>
-                                <option value="<?= (int)$cta['id'] ?>"><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
+                                <option value="<?= (int)$cta['id'] ?>" <?= $valCtaI === (int)$cta['id'] ? 'selected' : '' ?>><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
 
-                    <div class="campo" style="grid-column: span 2;">
+                    <div class="campo" style="grid-column: span 3;">
                         <label for="glosa">Glosa Contable *</label>
-                        <input type="text" id="glosa" name="glosa" placeholder="Ej: Compra insumos computacionales / Venta servicios consultoría" value="<?= e((string)($oldDte['glosa'] ?? '')) ?>" required>
+                        <input type="text" id="glosa" name="glosa" placeholder="Ej: Compra insumos computacionales / Venta servicios consultoría" value="<?= e((string)($fuente['glosa'] ?? '')) ?>" required>
                     </div>
                 </div>
 
-                <div style="margin-top: 16px;">
-                    <button type="submit" class="btn btn-primario">Registrar DTE y Generar Asiento</button>
+                <!-- Líneas de Imputación Contable (Multi-ítem por factura) -->
+                <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+                        <div>
+                            <strong style="font-size: 13px;">Distribución Contable por Ítems / Cuentas (Neto + Exento) *</strong>
+                            <span id="estado-cuadratura-items" style="margin-left: 10px; font-size: 12px; font-weight: 600;"></span>
+                        </div>
+                        <button type="button" class="btn btn-secundario btn-sm" onclick="agregarFilaItemDte()">+ Agregar Ítem / Cuenta</button>
+                    </div>
+
+                    <div class="tabla-responsive">
+                        <table class="tabla-contable" id="tabla-items-dte">
+                            <thead>
+                                <tr>
+                                    <th style="width: 60%;">Cuenta Resultado / Activo (Gasto, Costo, Activo o Ingreso) *</th>
+                                    <th style="width: 28%;" class="num">Monto Neto / Exento ($) *</th>
+                                    <th style="width: 12%; text-align: center;">Quitar</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-items-dte">
+                                <?php foreach ($itemsFormulario as $it): ?>
+                                    <tr class="fila-item-dte">
+                                        <td>
+                                            <select name="item_cuenta_id[]" required style="width: 100%;">
+                                                <option value="">-- Seleccione Cuenta Contable --</option>
+                                                <?php foreach ($cuentasImputables as $cta): ?>
+                                                    <option value="<?= (int)$cta['id'] ?>" <?= (int)$it['cuenta_id'] === (int)$cta['id'] ? 'selected' : '' ?>>
+                                                        <?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                        </td>
+                                        <td class="num">
+                                            <input type="number" name="item_monto[]" min="0" step="1" class="input-monto-item" value="<?= e((string)$it['monto']) ?>" oninput="recalcularItemsDte(false)" required style="width: 100%; text-align: right;">
+                                        </td>
+                                        <td style="text-align: center;">
+                                            <button type="button" class="btn btn-peligro btn-sm" onclick="eliminarFilaItemDte(this)" title="Eliminar línea">&times;</button>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div style="margin-top: 16px; display: flex; gap: 10px; align-items: center;">
+                    <button type="submit" class="btn btn-primario">
+                        <?= $esEdicion ? 'Guardar Cambios y Regenerar Asiento' : 'Registrar DTE y Generar Asiento' ?>
+                    </button>
+                    <?php if ($esEdicion): ?>
+                        <a href="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" class="btn btn-secundario">Cancelar</a>
+                    <?php endif; ?>
                 </div>
             </form>
         </div>
@@ -609,14 +750,17 @@ $nombresDte = [
                                 </td>
                                 <td class="no-print">
                                     <?php if (!$estaAnulado && $periodoActivo['estado'] === 'ABIERTO'): ?>
-                                        <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>"
-                                                onsubmit="const m = prompt('Ingrese el motivo de anulación del DTE:'); if(!m || m.trim().length < 5){ alert('Debe ingresar un motivo válido (mín. 5 caracteres).'); return false; } this.motivo.value = m.trim(); return true;">
-                                            <?= campoCsrf() ?>
-                                            <input type="hidden" name="accion" value="anular_dte">
-                                            <input type="hidden" name="documento_id" value="<?= (int)$doc['id'] ?>">
-                                            <input type="hidden" name="motivo" value="">
-                                            <button type="submit" class="btn btn-peligro btn-sm">Anular</button>
-                                        </form>
+                                        <div style="display: flex; gap: 6px; align-items: center;">
+                                            <a href="libro_compras.php?tipo=<?= e($filtroOperacion) ?>&editar=<?= (int)$doc['id'] ?>#form-dte-card" class="btn btn-secundario btn-sm">Editar</a>
+                                            <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" style="display: inline;"
+                                                    onsubmit="const m = prompt('Ingrese el motivo de anulación del DTE:'); if(!m || m.trim().length < 5){ alert('Debe ingresar un motivo válido (mín. 5 caracteres).'); return false; } this.motivo.value = m.trim(); return true;">
+                                                <?= campoCsrf() ?>
+                                                <input type="hidden" name="accion" value="anular_dte">
+                                                <input type="hidden" name="documento_id" value="<?= (int)$doc['id'] ?>">
+                                                <input type="hidden" name="motivo" value="">
+                                                <button type="submit" class="btn btn-peligro btn-sm">Anular</button>
+                                            </form>
+                                        </div>
                                     <?php else: ?>
                                         <span style="color: var(--text-muted); font-size: 12px;">&mdash;</span>
                                     <?php endif; ?>
@@ -629,6 +773,25 @@ $nombresDte = [
         <?php endif; ?>
     </div>
 <?php endif; ?>
+
+<template id="tpl-item-dte">
+    <tr class="fila-item-dte">
+        <td>
+            <select name="item_cuenta_id[]" required style="width: 100%;">
+                <option value="">-- Seleccione Cuenta Contable --</option>
+                <?php foreach ($cuentasImputables as $cta): ?>
+                    <option value="<?= (int)$cta['id'] ?>"><?= e($cta['codigo']) ?> - <?= e($cta['nombre']) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </td>
+        <td class="num">
+            <input type="number" name="item_monto[]" min="0" step="1" class="input-monto-item" value="0" oninput="recalcularItemsDte(false)" required style="width: 100%; text-align: right;">
+        </td>
+        <td style="text-align: center;">
+            <button type="button" class="btn btn-peligro btn-sm" onclick="eliminarFilaItemDte(this)" title="Eliminar línea">&times;</button>
+        </td>
+    </tr>
+</template>
 
 <script>
 function toggleModoDte() {
@@ -646,8 +809,91 @@ function toggleModoDte() {
         grpNeto.style.display  = 'none';
         grpIva.style.display   = 'none';
     }
+    recalcularItemsDte(false);
 }
-document.addEventListener('DOMContentLoaded', toggleModoDte);
+
+function obtenerBaseEsperadaDte() {
+    const tipoOp = document.getElementById('tipo_operacion').value;
+    const tipoDte = parseInt(document.getElementById('tipo_documento_sii').value || '33', 10);
+    const modo = document.getElementById('modo_ingreso').value;
+    const exento = Math.max(0, parseInt(document.getElementById('monto_exento').value || '0', 10) || 0);
+    const ivaNoRec = Math.max(0, parseInt(document.getElementById('iva_no_recuperable').value || '0', 10) || 0);
+
+    if (tipoDte === 34 || tipoDte === 41) {
+        const bruto = Math.max(0, parseInt(document.getElementById('monto_total').value || '0', 10) || 0);
+        return exento > 0 ? exento : bruto;
+    }
+
+    let base = 0;
+    if (modo === 'BRUTO') {
+        const bruto = Math.max(0, parseInt(document.getElementById('monto_total').value || '0', 10) || 0);
+        const neto = Math.round(bruto / 1.19);
+        base = neto + exento;
+    } else {
+        const neto = Math.max(0, parseInt(document.getElementById('monto_neto').value || '0', 10) || 0);
+        base = neto + exento;
+    }
+
+    if (tipoOp === 'COMPRA') {
+        base += ivaNoRec;
+    }
+    return base;
+}
+
+function recalcularItemsDte(autoActualizarUnico = false) {
+    const baseEsperada = obtenerBaseEsperadaDte();
+    const inputs = document.querySelectorAll('#tbody-items-dte .input-monto-item');
+
+    if (autoActualizarUnico && inputs.length === 1) {
+        inputs[0].value = baseEsperada;
+    }
+
+    let sumaItems = 0;
+    inputs.forEach(inp => {
+        sumaItems += Math.max(0, parseInt(inp.value || '0', 10) || 0);
+    });
+
+    const badge = document.getElementById('estado-cuadratura-items');
+    if (!badge) return;
+
+    const diff = baseEsperada - sumaItems;
+    const fmt = n => '$' + n.toLocaleString('es-CL');
+
+    if (baseEsperada === 0 && sumaItems === 0) {
+        badge.textContent = '';
+    } else if (diff === 0) {
+        badge.style.color = '#15803d';
+        badge.textContent = `✓ Cuadrado (${fmt(sumaItems)})`;
+    } else {
+        badge.style.color = '#b91c1c';
+        badge.textContent = `Base DTE: ${fmt(baseEsperada)} | Ítems: ${fmt(sumaItems)} (Diferencia: ${fmt(diff)})`;
+    }
+}
+
+function agregarFilaItemDte() {
+    const tpl = document.getElementById('tpl-item-dte');
+    const tbody = document.getElementById('tbody-items-dte');
+    if (!tpl || !tbody) return;
+    const clone = tpl.content.cloneNode(true);
+    tbody.appendChild(clone);
+    recalcularItemsDte(false);
+}
+
+function eliminarFilaItemDte(btn) {
+    const tbody = document.getElementById('tbody-items-dte');
+    if (!tbody) return;
+    if (tbody.querySelectorAll('.fila-item-dte').length <= 1) {
+        alert('El documento debe tener al menos una línea de imputación contable.');
+        return;
+    }
+    btn.closest('tr').remove();
+    recalcularItemsDte(false);
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    toggleModoDte();
+    recalcularItemsDte(false);
+});
 </script>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>
