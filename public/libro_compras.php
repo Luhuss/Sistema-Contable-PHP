@@ -786,14 +786,14 @@ $nombresDte = [
                     </tbody>
                     <tfoot>
                         <?php
-                        $totExento = 0; $totNeto = 0; $totIva = 0; $totTotal = 0;
+                        $totExento = '0'; $totNeto = '0'; $totIva = '0'; $totTotal = '0';
                         foreach ($documentosRcv as $d) {
-                            if (($d[estado] ?? VIGENTE) !== VIGENTE) continue;
-                            $op = ((int)$d[tipo_documento_sii] === 61) ? bcsub : bcadd;
-                            $totExento = $op($totExento, bcadd((string)$d[monto_exento], 0, 0), 0);
-                            $totNeto   = $op($totNeto, bcadd((string)$d[monto_neto], 0, 0), 0);
-                            $totIva    = $op($totIva, bcadd((string)$d[monto_iva], 0, 0), 0);
-                            $totTotal  = $op($totTotal, bcadd((string)$d[monto_total], 0, 0), 0);
+                            if (($d['estado'] ?? 'VIGENTE') !== 'VIGENTE') continue;
+                            $op = ((int)$d['tipo_documento_sii'] === 61) ? 'bcsub' : 'bcadd';
+                            $totExento = $op($totExento, bcadd((string)$d['monto_exento'], '0', 0), 0);
+                            $totNeto   = $op($totNeto, bcadd((string)$d['monto_neto'], '0', 0), 0);
+                            $totIva    = $op($totIva, bcadd((string)$d['monto_iva'], '0', 0), 0);
+                            $totTotal  = $op($totTotal, bcadd((string)$d['monto_total'], '0', 0), 0);
                         }
                         ?>
                         <tr style="font-weight: 700; background: #f8fafc; border-top: 2px solid var(--border);">
