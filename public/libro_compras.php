@@ -287,7 +287,16 @@ $nombresDte = [
 
 <div class="page-header">
     <div>
-        <h1>Registro de Compras y Ventas (RCV SII)</h1>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <h1 style="margin: 0;">Registro de Compras y Ventas (RCV SII)</h1>
+            <?php if ($filtroOperacion === 'COMPRA'): ?>
+                <span style="background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;">VISTA: LIBRO DE COMPRAS</span>
+            <?php elseif ($filtroOperacion === 'VENTA'): ?>
+                <span style="background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;">VISTA: LIBRO DE VENTAS</span>
+            <?php else: ?>
+                <span style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700;">VISTA CONSOLIDADA (COMPRAS + VENTAS)</span>
+            <?php endif; ?>
+        </div>
         <?php if ($empresaActiva !== null && $periodoActivo !== null): ?>
             <p>
                 <?= e($empresaActiva['razon_social']) ?> &bull;
@@ -531,7 +540,7 @@ $nombresDte = [
         }
         ?>
 
-        <div class="card no-print" id="form-dte-card" style="<?= $esEdicion ? 'border-left: 4px solid #d97706;' : '' ?>">
+        <div class="card no-print" id="form-dte-card" style="border-left: 4px solid <?= $esEdicion ? '#d97706' : ($valOp === 'VENTA' ? '#059669' : '#2563eb') ?>;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                 <h2 class="card-titulo" style="margin: 0;">
                     <?php if ($esEdicion): ?>
@@ -733,7 +742,13 @@ $nombresDte = [
                         <?php foreach ($documentosRcv as $doc): ?>
                             <?php $estaAnulado = (($doc['estado'] ?? 'VIGENTE') === 'ANULADO'); ?>
                             <tr style="<?= $estaAnulado ? 'opacity: 0.65;' : '' ?>">
-                                <td><span class="badge badge-regimen"><?= e($doc['tipo_operacion']) ?></span></td>
+                                <td>
+                                    <?php if ($doc['tipo_operacion'] === 'VENTA'): ?>
+                                        <span class="badge" style="background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7;">VENTA</span>
+                                    <?php else: ?>
+                                        <span class="badge" style="background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd;">COMPRA</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td><strong>DTE <?= (int)$doc['tipo_documento_sii'] ?></strong> #<?= (int)$doc['folio'] ?></td>
                                 <td><?= e($doc['fecha_emision']) ?></td>
                                 <td>
@@ -864,6 +879,12 @@ function obtenerBaseEsperadaDte() {
 }
 
 function recalcularItemsDte(autoActualizarUnico = false) {
+    const card = document.getElementById('form-dte-card');
+    const esEdicion = document.querySelector('input[name="accion"]')?.value === 'editar_dte';
+    if (card && !esEdicion) {
+        const op = document.getElementById('tipo_operacion')?.value || 'COMPRA';
+        card.style.borderLeftColor = (op === 'VENTA') ? '#059669' : '#2563eb';
+    }
     const baseEsperada = obtenerBaseEsperadaDte();
     const inputs = document.querySelectorAll('#tbody-items-dte .input-monto-item');
 
