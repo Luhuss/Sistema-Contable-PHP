@@ -81,8 +81,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 'resumen'                      => $resultadoPreview['resumen'],
             ];
 
-            header('Location: libro_compras.php?tipo=' . urlencode($tipoOpCsv));
-            exit;
+            redirigir('libro_compras.php?tipo=' . urlencode($tipoOpCsv));
         }
 
         if ($accion === 'confirmar_csv') {
@@ -118,14 +117,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 $resLote['omitidos_error']
             );
 
-            header('Location: libro_compras.php?tipo=' . urlencode($tipoRedir));
-            exit;
+            redirigir('libro_compras.php?tipo=' . urlencode($tipoRedir));
         }
 
         if ($accion === 'cancelar_csv') {
             unset($_SESSION['rcv_csv_preview']);
-            header('Location: libro_compras.php?tipo=' . urlencode($filtroOperacion));
-            exit;
+            redirigir('libro_compras.php?tipo=' . urlencode($filtroOperacion));
         }
 
         if ($accion === 'registrar_dte') {
@@ -166,6 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             ];
 
             $resultado = $rcvService->registrarDocumento($empresaId, $periodoId, $datosDte);
+            unset($_SESSION['old_dte']);
 
             $_SESSION['flash_exito'] = sprintf(
                 'DTE Tipo %d Folio N° %d contabilizado correctamente (Doc #%d / Asiento #%d).',
@@ -174,8 +172,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 $resultado['documento_id'],
                 $resultado['asiento_id']
             );
-            header('Location: libro_compras.php?tipo=' . urlencode($datosDte['tipo_operacion']));
-            exit;
+            redirigir('libro_compras.php?tipo=' . urlencode($datosDte['tipo_operacion']));
         }
 
         if ($accion === 'anular_dte') {
@@ -185,13 +182,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             $rcvService->anularDocumento($empresaId, $documentoId, $usuarioId, $motivo);
             $_SESSION['flash_exito'] = "Documento tributario #{$documentoId} anulado mediante contra-asiento contable.";
 
-            header('Location: libro_compras.php?tipo=' . urlencode($filtroOperacion));
-            exit;
+            redirigir('libro_compras.php?tipo=' . urlencode($filtroOperacion));
         }
     } catch (Throwable $e) {
+        if (($accion ?? '') === 'registrar_dte') {
+            $_SESSION['old_dte'] = $_POST;
+        }
         $_SESSION['flash_error'] = $e->getMessage();
-        header('Location: libro_compras.php?tipo=' . urlencode($filtroOperacion));
-        exit;
+        redirigir('libro_compras.php?tipo=' . urlencode($filtroOperacion));
     }
 }
 
@@ -216,6 +214,12 @@ if ($periodoActivo !== null) {
     if ((int)date('Y') !== $anioPer || (int)date('n') !== $mesPer) {
         $fechaPorDefecto = sprintf('%04d-%02d-01', $anioPer, $mesPer);
     }
+}
+
+$oldDte = [];
+if (isset($_SESSION['old_dte']) && is_array($_SESSION['old_dte'])) {
+    $oldDte = $_SESSION['old_dte'];
+    unset($_SESSION['old_dte']);
 }
 
 $nombresDte = [
@@ -433,17 +437,25 @@ $nombresDte = [
         <!-- Formulario Registro DTE Individual -->
         <div class="card no-print">
             <h2 class="card-titulo">Registrar Documento Tributario Electrónico (DTE Individual)</h2>
+            <?php
+            $valOp   = strtoupper((string)($oldDte['tipo_operacion'] ?? ($filtroOperacion === 'VENTA' ? 'VENTA' : 'COMPRA')));
+            $valTipo = (int)($oldDte['tipo_documento_sii'] ?? 33);
+            $valModo = strtoupper((string)($oldDte['modo_ingreso'] ?? 'BRUTO'));
+            $valCtaP = (int)($oldDte['cuenta_contraparte_id'] ?? 0);
+            $valCtaR = (int)($oldDte['cuenta_resultado_id'] ?? 0);
+            $valCtaI = (int)($oldDte['cuenta_iva_id'] ?? 0);
+            ?>
 
             <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>">
                 <?= campoCsrf() ?>
                 <input type="hidden" name="accion" value="registrar_dte">
 
-                <div class="form-grid">
+                <div class="form-grid" style="align-items: end;">
                     <div class="campo">
                         <label for="tipo_operacion">Libro / Operación *</label>
                         <select id="tipo_operacion" name="tipo_operacion" required>
-                            <option value="COMPRA" <?= $filtroOperacion === 'COMPRA' ? 'selected' : '' ?>>COMPRA (Proveedor)</option>
-                            <option value="VENTA" <?= $filtroOperacion === 'VENTA' ? 'selected' : '' ?>>VENTA (Cliente)</option>
+                            <option value="COMPRA" <?= $valOp === 'COMPRA' ? 'selected' : '' ?>>COMPRA (Proveedor)</option>
+                            <option value="VENTA" <?= $valOp === 'VENTA' ? 'selected' : '' ?>>VENTA (Cliente)</option>
                         </select>
                     </div>
 
@@ -451,62 +463,62 @@ $nombresDte = [
                         <label for="tipo_documento_sii">Tipo Documento SII *</label>
                         <select id="tipo_documento_sii" name="tipo_documento_sii" required>
                             <?php foreach ($nombresDte as $cod => $desc): ?>
-                                <option value="<?= $cod ?>"><?= e($desc) ?></option>
+                                <option value="<?= $cod ?>" <?= $valTipo === $cod ? 'selected' : '' ?>><?= e($desc) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
 
                     <div class="campo">
                         <label for="folio">Folio DTE *</label>
-                        <input type="number" id="folio" name="folio" min="1" placeholder="Ej: 1045" required>
+                        <input type="number" id="folio" name="folio" min="1" placeholder="Ej: 1045" value="<?= e((string)($oldDte['folio'] ?? '')) ?>" required>
                     </div>
 
                     <div class="campo">
                         <label for="fecha_emision">Fecha Emisión *</label>
-                        <input type="date" id="fecha_emision" name="fecha_emision" value="<?= e($fechaPorDefecto) ?>" required>
+                        <input type="date" id="fecha_emision" name="fecha_emision" value="<?= e((string)($oldDte['fecha_emision'] ?? $fechaPorDefecto)) ?>" required>
                     </div>
 
                     <div class="campo">
                         <label for="rut_contraparte">RUT Emisor / Receptor *</label>
-                        <input type="text" id="rut_contraparte" name="rut_contraparte" placeholder="76.543.210-K" required>
+                        <input type="text" id="rut_contraparte" name="rut_contraparte" placeholder="76.543.210-K" value="<?= e((string)($oldDte['rut_contraparte'] ?? '')) ?>" required>
                     </div>
 
                     <div class="campo">
                         <label for="razon_social_contraparte">Razón Social Contraparte *</label>
-                        <input type="text" id="razon_social_contraparte" name="razon_social_contraparte" placeholder="Proveedor / Cliente SpA" required>
+                        <input type="text" id="razon_social_contraparte" name="razon_social_contraparte" placeholder="Proveedor / Cliente SpA" value="<?= e((string)($oldDte['razon_social_contraparte'] ?? '')) ?>" required>
                     </div>
 
                     <div class="campo">
                         <label for="modo_ingreso">Modo de Cálculo *</label>
                         <select id="modo_ingreso" name="modo_ingreso" onchange="toggleModoDte()">
-                            <option value="BRUTO">Desde Monto Total (Calcula Neto + IVA 19%)</option>
-                            <option value="DESGLOSADO">Desglosado Manual (Neto / Exento / IVA)</option>
+                            <option value="BRUTO" <?= $valModo === 'BRUTO' ? 'selected' : '' ?>>Desde Monto Total (Calcula Neto + IVA 19%)</option>
+                            <option value="DESGLOSADO" <?= $valModo === 'DESGLOSADO' ? 'selected' : '' ?>>Desglosado Manual (Neto / Exento / IVA)</option>
                         </select>
                     </div>
 
                     <div class="campo" id="grupo-monto-total">
                         <label for="monto_total">Monto Total Bruto ($) *</label>
-                        <input type="number" id="monto_total" name="monto_total" min="0" step="1" value="0">
+                        <input type="number" id="monto_total" name="monto_total" min="0" step="1" value="<?= e((string)($oldDte['monto_total'] ?? '0')) ?>">
                     </div>
 
                     <div class="campo" id="grupo-monto-neto" style="display: none;">
                         <label for="monto_neto">Monto Neto Afecto ($)</label>
-                        <input type="number" id="monto_neto" name="monto_neto" min="0" step="1" value="0">
+                        <input type="number" id="monto_neto" name="monto_neto" min="0" step="1" value="<?= e((string)($oldDte['monto_neto'] ?? '0')) ?>">
                     </div>
 
                     <div class="campo">
                         <label for="monto_exento">Monto Exento ($)</label>
-                        <input type="number" id="monto_exento" name="monto_exento" min="0" step="1" value="0">
+                        <input type="number" id="monto_exento" name="monto_exento" min="0" step="1" value="<?= e((string)($oldDte['monto_exento'] ?? '0')) ?>">
                     </div>
 
                     <div class="campo" id="grupo-monto-iva" style="display: none;">
                         <label for="monto_iva">Monto IVA 19% ($)</label>
-                        <input type="number" id="monto_iva" name="monto_iva" min="0" step="1" placeholder="Auto 19% si vacío">
+                        <input type="number" id="monto_iva" name="monto_iva" min="0" step="1" placeholder="Auto 19% si vacío" value="<?= e((string)($oldDte['monto_iva'] ?? '')) ?>">
                     </div>
 
                     <div class="campo">
                         <label for="iva_no_recuperable">IVA No Recuperable ($)</label>
-                        <input type="number" id="iva_no_recuperable" name="iva_no_recuperable" min="0" step="1" value="0">
+                        <input type="number" id="iva_no_recuperable" name="iva_no_recuperable" min="0" step="1" value="<?= e((string)($oldDte['iva_no_recuperable'] ?? '0')) ?>">
                     </div>
 
                     <div class="campo">
@@ -541,7 +553,7 @@ $nombresDte = [
 
                     <div class="campo" style="grid-column: span 2;">
                         <label for="glosa">Glosa Contable *</label>
-                        <input type="text" id="glosa" name="glosa" placeholder="Ej: Compra insumos computacionales / Venta servicios consultoría" required>
+                        <input type="text" id="glosa" name="glosa" placeholder="Ej: Compra insumos computacionales / Venta servicios consultoría" value="<?= e((string)($oldDte['glosa'] ?? '')) ?>" required>
                     </div>
                 </div>
 
@@ -635,6 +647,7 @@ function toggleModoDte() {
         grpIva.style.display   = 'none';
     }
 }
+document.addEventListener('DOMContentLoaded', toggleModoDte);
 </script>
 
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>
