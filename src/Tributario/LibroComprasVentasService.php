@@ -331,11 +331,15 @@ class LibroComprasVentasService
             throw new Exception("Las boletas electrónicas (DTE {$tipoDte}) solo pueden registrarse en el Libro de Ventas.");
         }
         if ($this->existeDocumentoDuplicado($empresaId, $tipoOperacion, $tipoDte, $rutContraparte, $folio, $documentoId)) {
-            throw new Exception("Ya existe otro DTE tipo {$tipoDte} folio N° {$folio} para el RUT {$rutContraparte} en {$tipoOperacion}.");
+            throw new Exception("Ya existe otro DTE vigente tipo {$tipoDte} folio N° {$folio} para el RUT {$rutContraparte} en {$tipoOperacion}.");
         }
 
         $desglose = $this->calcularDesgloseTributario($tipoOperacion, $tipoDte, $datos);
         $lineasNuevoAsiento = $this->construirLineasAsiento($tipoOperacion, $tipoDte, $desglose, $datos);
+
+        $codigoImpAdic = isset($datos['codigo_impuesto_adicional']) && trim((string)$datos['codigo_impuesto_adicional']) !== ''
+            ? strtoupper(mb_substr(trim((string)$datos['codigo_impuesto_adicional']), 0, 10))
+            : null;
 
         $transaccionPropia = !$this->pdo->inTransaction();
         if ($transaccionPropia) {
@@ -376,6 +380,56 @@ class LibroComprasVentasService
                 }
             }
 
+            $stmtAnular = $this->pdo->prepare("
+                UPDATE libro_compras_ventas
+                SET estado = 'ANULADO',
+                    actualizado_en = NOW()
+                WHERE id = :id AND empresa_id = :empresa_id
+            ");
+            $stmtAnular->execute([
+                ':id'         => $documentoId,
+                ':empresa_id' => $empresaId,
+            ]);
+
+            $stmtIns = $this->pdo->prepare("
+                INSERT INTO libro_compras_ventas (
+                    empresa_id, periodo_id, tipo_operacion, tipo_documento_sii, folio,
+                    rut_contraparte, razon_social_contraparte, fecha_emision, fecha_recepcion_sii,
+                    monto_exento, monto_neto, tasa_iva, monto_iva, iva_no_recuperable,
+                    codigo_impuesto_adicional, monto_impuesto_adicional, monto_total,
+                    glosa, estado, creado_por, creado_en
+                ) VALUES (
+                    :empresa_id, :periodo_id, :tipo_operacion, :tipo_documento_sii, :folio,
+                    :rut_contraparte, :razon_social_contraparte, :fecha_emision, :fecha_recepcion_sii,
+                    :monto_exento, :monto_neto, :tasa_iva, :monto_iva, :iva_no_recuperable,
+                    :codigo_impuesto_adicional, :monto_impuesto_adicional, :monto_total,
+                    :glosa, 'VIGENTE', :creado_por, NOW()
+                )
+            ");
+            $stmtIns->execute([
+                ':empresa_id'                => $empresaId,
+                ':periodo_id'                => $periodoId,
+                ':tipo_operacion'            => $tipoOperacion,
+                ':tipo_documento_sii'        => $tipoDte,
+                ':folio'                     => $folio,
+                ':rut_contraparte'           => $rutContraparte,
+                ':razon_social_contraparte'  => mb_substr($razonSocial, 0, 200),
+                ':fecha_emision'             => $fechaEmision,
+                ':fecha_recepcion_sii'       => $fechaRecepcion,
+                ':monto_exento'              => bcadd($desglose['monto_exento'], '0', 4),
+                ':monto_neto'                => bcadd($desglose['monto_neto'], '0', 4),
+                ':tasa_iva'                  => self::TASA_IVA_DEFAULT,
+                ':monto_iva'                 => bcadd($desglose['monto_iva'], '0', 4),
+                ':iva_no_recuperable'        => bcadd($desglose['iva_no_recuperable'], '0', 4),
+                ':codigo_impuesto_adicional' => $codigoImpAdic,
+                ':monto_impuesto_adicional'  => bcadd($desglose['monto_impuesto_adicional'], '0', 4),
+                ':monto_total'               => bcadd($desglose['monto_total'], '0', 4),
+                ':glosa'                     => mb_substr($glosa, 0, 255),
+                ':creado_por'                => $usuarioId,
+            ]);
+
+            $nuevoDocumentoId = (int)$this->pdo->lastInsertId();
+
             $etiquetaDte = $this->obtenerNombreCortoDte($tipoDte);
             $glosaAsiento = "{$tipoOperacion} {$etiquetaDte} N° {$folio} - {$razonSocial}";
 
@@ -387,56 +441,30 @@ class LibroComprasVentasService
                 $lineasNuevoAsiento
             );
 
-            $stmtUpd = $this->pdo->prepare("
+            $stmtLink = $this->pdo->prepare("
                 UPDATE libro_compras_ventas
-                SET tipo_operacion = :tipo_operacion,
-                    tipo_documento_sii = :tipo_documento_sii,
-                    folio = :folio,
-                    rut_contraparte = :rut_contraparte,
-                    razon_social_contraparte = :razon_social_contraparte,
-                    fecha_emision = :fecha_emision,
-                    fecha_recepcion_sii = :fecha_recepcion_sii,
-                    monto_exento = :monto_exento,
-                    monto_neto = :monto_neto,
-                    monto_iva = :monto_iva,
-                    iva_no_recuperable = :iva_no_recuperable,
-                    monto_total = :monto_total,
-                    glosa = :glosa,
-                    asiento_id = :asiento_id,
-                    actualizado_en = NOW()
+                SET asiento_id = :asiento_id
                 WHERE id = :id AND empresa_id = :empresa_id
             ");
-            $stmtUpd->execute([
-                ':tipo_operacion'           => $tipoOperacion,
-                ':tipo_documento_sii'       => $tipoDte,
-                ':folio'                    => $folio,
-                ':rut_contraparte'          => $rutContraparte,
-                ':razon_social_contraparte' => mb_substr($razonSocial, 0, 200),
-                ':fecha_emision'            => $fechaEmision,
-                ':fecha_recepcion_sii'      => $fechaRecepcion,
-                ':monto_exento'             => bcadd($desglose['monto_exento'], '0', 4),
-                ':monto_neto'               => bcadd($desglose['monto_neto'], '0', 4),
-                ':monto_iva'                => bcadd($desglose['monto_iva'], '0', 4),
-                ':iva_no_recuperable'       => bcadd($desglose['iva_no_recuperable'], '0', 4),
-                ':monto_total'              => bcadd($desglose['monto_total'], '0', 4),
-                ':glosa'                    => mb_substr($glosa, 0, 255),
-                ':asiento_id'               => $nuevoAsientoId,
-                ':id'                       => $documentoId,
-                ':empresa_id'               => $empresaId,
+            $stmtLink->execute([
+                ':asiento_id' => $nuevoAsientoId,
+                ':id'         => $nuevoDocumentoId,
+                ':empresa_id' => $empresaId,
             ]);
 
             $this->auditoriaService->registrarEvento(
                 $empresaId,
                 'UPDATE_EDICION',
                 'libro_compras_ventas',
-                $documentoId,
+                $nuevoDocumentoId,
                 [
-                    'asiento_anterior_id' => $asientoAnteriorId,
-                    'contraasiento_id'    => $contraasientoId,
-                    'nuevo_asiento_id'    => $nuevoAsientoId,
-                    'folio'               => $folio,
-                    'monto_total'         => $desglose['monto_total'],
-                    'usuario_id'          => $usuarioId,
+                    'documento_anulado_id' => $documentoId,
+                    'asiento_anterior_id'  => $asientoAnteriorId,
+                    'contraasiento_id'     => $contraasientoId,
+                    'nuevo_asiento_id'     => $nuevoAsientoId,
+                    'folio'                => $folio,
+                    'monto_total'          => $desglose['monto_total'],
+                    'usuario_id'           => $usuarioId,
                 ]
             );
 
@@ -445,7 +473,7 @@ class LibroComprasVentasService
             }
 
             return [
-                'documento_id' => $documentoId,
+                'documento_id' => $nuevoDocumentoId,
                 'asiento_id'   => $nuevoAsientoId,
                 'desglose'     => $desglose,
             ];
@@ -456,7 +484,6 @@ class LibroComprasVentasService
             throw new Exception('Error al editar documento en Libro de Compras/Ventas: ' . $e->getMessage(), 0, $e);
         }
     }
-
     public function anularDocumento(int $empresaId, int $documentoId, int $usuarioId, string $motivo): array
     {
         $motivoLimpio = trim($motivo);
@@ -910,6 +937,7 @@ class LibroComprasVentasService
                 AND tipo_documento_sii = :tipo_documento_sii
                 AND rut_contraparte = :rut_contraparte
                 AND folio = :folio
+                AND estado = 'VIGENTE'
         ";
         $params = [
             ':empresa_id'         => $empresaId,
