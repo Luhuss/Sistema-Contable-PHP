@@ -552,7 +552,7 @@ class ReportesService
         ]);
         $totalAsientos = (int)$stmtAsientos->fetchColumn();
 
-        // Retención BHE 14.25% vigente del período (F29 Código 151)
+        // Retención BHE 15.25% vigente del período (F29 Código 151)
         $stmtBhe = $this->pdo->prepare("
             SELECT COALESCE(SUM(monto_bruto), 0) AS total_bruto,
                     COALESCE(SUM(monto_retencion), 0) AS total_retencion

@@ -27,7 +27,7 @@ class LibroHonorariosService {
     *   @var string $monto_ingresado Monto inicial a procesar
     *   @var string $glosa Concepto o descripción del servicio
     *   @var int $cuenta_gasto_id ID cuenta contable DEBE (Gasto Honorarios)
-    *   @var int $cuenta_retencion_id ID cuenta contable HABER (Pasivo F29 14.25%)
+    *   @var int $cuenta_retencion_id ID cuenta contable HABER (Pasivo F29 15.25%)
     *   @var int $cuenta_por_pagar_id ID cuenta contable HABER (Pasivo Prestador)
     *   @var int $usuario_id ID del usuario que registra
     * }
@@ -48,7 +48,7 @@ class LibroHonorariosService {
             throw new Exception("La Boleta de Honorarios N° {$numeroBoleta} para el RUT {$rutProfesional} ya existe en esta empresa.");
         }
 
-        // 3. Invocación al servicio estático de cálculo tributario (Chile 2026 - Tasa 14.25%)
+        // 3. Invocación al servicio estático de cálculo tributario (Chile 2026 - Tasa 15.25%)
         if ($modoCalculo === 'BRUTO') {
             $desglose = CalculadoraHonorariosService::calcularDesdeBruto($montoIngresado);
         } elseif ($modoCalculo === 'LIQUIDO') {
@@ -74,7 +74,7 @@ class LibroHonorariosService {
                         ) VALUES (
                             :empresa_id, :periodo_id, :numero_boleta, :rut_profesional, :razon_social,
                             :fecha_emision, :monto_bruto, :monto_retencion, :monto_liquido,
-                            '0.1425', :modo_calculo, :glosa, 'VIGENTE', :creado_por, NOW()
+                            '0.1525', :modo_calculo, :glosa, 'VIGENTE', :creado_por, NOW()
                         )";
             $stmtBoleta = $this->pdo->prepare($sqlBoleta);
             $stmtBoleta->execute([
@@ -102,7 +102,7 @@ class LibroHonorariosService {
                     'debe'      => $brutoDecim,
                     'haber'     => '0.0000'
                 ],
-                // Línea 2 (HABER): Retención Honorarios F29 -> Monto Retención (14.25%)
+                // Línea 2 (HABER): Retención Honorarios F29 -> Monto Retención (15.25%)
                 [
                     'cuenta_id' => (int)$datos['cuenta_retencion_id'],
                     'debe'      => '0.0000',

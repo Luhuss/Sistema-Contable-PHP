@@ -209,7 +209,7 @@ class PlanCuentasPlantillaService
             ['2.1.05.006', 'Contribuciones por Pagar',                        'PASIVO',     1, '2.1.05'],
             ['2.1.05.101', 'IVA Débito Fiscal 19%',                           'PASIVO',     1, '2.1.05'],
             ['2.1.05.102', 'IVA Débito Fiscal No Retenido',                   'PASIVO',     1, '2.1.05'],
-            ['2.1.05.201', 'Retención 2ª Categoría BHE (14,25%)',             'PASIVO',     1, '2.1.05'],
+            ['2.1.05.201', 'Retención 2ª Categoría BHE (15,25%)',             'PASIVO',     1, '2.1.05'],
             ['2.1.05.401', 'IVA Compras Retenido a Terceros',                 'PASIVO',     1, '2.1.05'],
             ['2.1.06.001', 'Sueldos por Pagar',                               'PASIVO',     1, '2.1.06'],
             ['2.1.06.002', 'Honorarios por Pagar',                            'PASIVO',     1, '2.1.06'],

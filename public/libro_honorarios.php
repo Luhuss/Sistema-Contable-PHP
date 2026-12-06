@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-$tituloPagina = 'Honorarios (BHE 14,25%)';
+$tituloPagina = 'Honorarios (BHE 15,25%)';
 
 require_once __DIR__ . '/../includes/header.php';
 require_once __DIR__ . '/../src/Auditoria/AuditoriaService.php';
@@ -143,7 +143,7 @@ if ($periodoActivo !== null) {
             <p>
                 <?= e($empresaActiva['razon_social']) ?> &bull;
                 Período: <strong><?= e(nombreMesChile((int)$periodoActivo['mes'])) ?> <?= (int)$periodoActivo['anio'] ?></strong>
-                &bull; Tasa Retención Vigente: <strong>14,25%</strong>
+                &bull; Tasa Retención Vigente: <strong>15,25%</strong>
             </p>
         <?php endif; ?>
     </div>
@@ -163,7 +163,7 @@ if ($periodoActivo !== null) {
             <small style="color: var(--text-muted);">Gasto tributario del período</small>
         </div>
         <div class="kpi-card">
-            <div class="kpi-label">Retención 14,25% (F29 Cód. 151)</div>
+            <div class="kpi-label">Retención 15,25% (F29 Cód. 151)</div>
             <div class="kpi-valor" style="font-size: 19px; color: #1d4ed8;"><?= e(formatoClp($totalRetencion)) ?></div>
             <small style="color: var(--text-muted);">Impuesto único segunda categoría a declarar</small>
         </div>
@@ -207,7 +207,7 @@ if ($periodoActivo !== null) {
                     <div class="campo">
                         <label for="modo_calculo">Base de Cálculo *</label>
                         <select id="modo_calculo" name="modo_calculo" onchange="recalcularBhePreview()">
-                            <option value="BRUTO">Desde Monto Bruto (Descuenta 14,25%)</option>
+                            <option value="BRUTO">Desde Monto Bruto (Descuenta 15,25%)</option>
                             <option value="LIQUIDO">Desde Monto Líquido Pactado (Agrega retención)</option>
                         </select>
                     </div>
@@ -229,7 +229,7 @@ if ($periodoActivo !== null) {
                     </div>
 
                     <div class="campo">
-                        <label for="cuenta_retencion_id">Cuenta Retención 14,25% F29 (Haber) *</label>
+                        <label for="cuenta_retencion_id">Cuenta Retención 15,25% F29 (Haber) *</label>
                         <select id="cuenta_retencion_id" name="cuenta_retencion_id" required>
                             <option value="">-- Seleccione Pasivo Retención --</option>
                             <?php foreach ($cuentasImputables as $cta): ?>
@@ -254,10 +254,10 @@ if ($periodoActivo !== null) {
                     </div>
                 </div>
 
-                <!-- Vista previa de desglose tributario 14,25% -->
+                <!-- Vista previa de desglose tributario 15,25% -->
                 <div style="margin-top: 14px; padding: 12px 16px; background: #f8fafc; border: 1px solid var(--border-color); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 24px; font-size: 13px;">
                     <div>Bruto: <strong id="prev-bhe-bruto">$0</strong></div>
-                    <div>Retención (14,25%): <strong id="prev-bhe-ret" style="color: #1d4ed8;">$0</strong></div>
+                    <div>Retención (15,25%): <strong id="prev-bhe-ret" style="color: #1d4ed8;">$0</strong></div>
                     <div>Líquido a Pagar: <strong id="prev-bhe-liq" style="color: #166534;">$0</strong></div>
                 </div>
 
@@ -284,7 +284,7 @@ if ($periodoActivo !== null) {
                             <th>RUT / Prestador</th>
                             <th>Glosa</th>
                             <th class="num">Bruto</th>
-                            <th class="num">Ret. 14,25%</th>
+                            <th class="num">Ret. 15,25%</th>
                             <th class="num">Líquido</th>
                             <th>Estado</th>
                             <th class="no-print">Acción</th>
@@ -348,11 +348,11 @@ function recalcularBhePreview() {
     if (monto > 0) {
         if (modo === 'BRUTO') {
             bruto = monto;
-            retencion = Math.round(bruto * 0.1425);
+            retencion = Math.round(bruto * 0.1525);
             liquido = bruto - retencion;
         } else {
             liquido = monto;
-            bruto = Math.round(liquido / 0.8575);
+            bruto = Math.round(liquido / 0.8475);
             retencion = bruto - liquido;
         }
     }

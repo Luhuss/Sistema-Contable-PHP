@@ -2,10 +2,10 @@
 
 class CalculadoraHonorariosService {
     
-    // Tasa de Retención legal de Honorarios vigente para el año comercial 2026 (14,2500%)
-    private const TASA_RETENCION = '0.1425';
-    // Factor divisor para despeje desde el Líquido: (1 - 0.1425) = 0.8575
-    private const FACTOR_DIVISOR = '0.8575';
+    // Tasa de Retención legal de Honorarios vigente para el año comercial 2026 (15,2500%)
+    private const TASA_RETENCION = '0.1525';
+    // Factor divisor para despeje desde el Líquido: (1 - 0.1525) = 0.8475
+    private const FACTOR_DIVISOR = '0.8475';
 
     /**
     *Calcula el desglose de una Boleta de Honorarios a partir del monto Bruto ingresado.
@@ -17,7 +17,7 @@ class CalculadoraHonorariosService {
     public static function calcularDesdeBruto(string $montoBruto): array {
         $brutoClean = self::sanitizarYValidarMonto($montoBruto);
 
-        // 1. Retención temporal con precision de 4 decimales: Bruto * 0.1425
+        // 1. Retención temporal con precision de 4 decimales: Bruto * 0.1525
         $retencionTemporal = bcmul($brutoClean, self::TASA_RETENCION, 4);
 
         // 2. Redondeo matemático estricto (Round Half Up) al peso entero más cercano
@@ -49,7 +49,7 @@ class CalculadoraHonorariosService {
     public static function calcularDesdeLiquido(string $montoLiquido): array {
         $liquidoClean = self::sanitizarYValidarMonto($montoLiquido);
 
-        // 1. Bruto temporal con precisión de 4 decimales: Bruto = Líquido / 0.8575
+        // 1. Bruto temporal con precisión de 4 decimales: Bruto = Líquido / 0.8475
         $brutoTemporal = bcdiv($liquidoClean, self::FACTOR_DIVISOR, 4);
 
         // 2. Redondeo matemático estricto (Round Half Up) al peso entero más cercano

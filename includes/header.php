@@ -59,7 +59,7 @@ unset($_SESSION['flash_exito'], $_SESSION['flash_error']);
                 Compras y Ventas (RCV)
             </a>
             <a href="libro_honorarios.php" class="nav-link <?= $paginaActual === 'libro_honorarios.php' ? 'activo' : '' ?>">
-                Honorarios (BHE 14,25%)
+                Honorarios (BHE 15,25%)
             </a>
             <a href="activo_fijo.php" class="nav-link <?= $paginaActual === 'activo_fijo.php' ? 'activo' : '' ?>">
                 Activo Fijo (SII)

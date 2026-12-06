@@ -49,8 +49,8 @@ define('MAX_USUARIOS_TENANT', max(1, $maxUsuariosLicencia));
 
 // 4. Constantes de Arquitectura y Normativa Tributaria Chile 2026
 define('BCMATH_ESCALA_INTERNA', 4);
-define('TASA_RETENCION_BHE_2026', '0.1425');   // 14.25% Ley N° 21.133 (Año Comercial 2026)
-define('FACTOR_LIQUIDO_BHE_2026', '0.8575');   // 1 - 0.1425
+define('TASA_RETENCION_BHE_2026', '0.1525');   // 15.25% Ley N° 21.133 (Año Comercial 2026)
+define('FACTOR_LIQUIDO_BHE_2026', '0.8475');   // 1 - 0.1525
 define('TASA_IVA_CHILE', '0.19');              // 19% IVA General
 
 // 5. Inicialización de Sesión Segura (Endurecida para Producción Web)

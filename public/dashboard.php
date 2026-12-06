@@ -129,7 +129,7 @@ if ($empresaActiva !== null && $periodoActivo !== null) {
                 <small style="color: var(--text-muted);">No recuperable: <?= e(formatoClp($resumenF29['iva_no_recuperable'])) ?></small>
             </div>
             <div class="kpi-card" style="background: #f8fafc;">
-                <div class="kpi-label">Retención BHE 14,25% (Cód. 151)</div>
+                <div class="kpi-label">Retención BHE 15,25% (Cód. 151)</div>
                 <div class="kpi-valor" style="font-size: 19px;"><?= e(formatoClp($resumenContable['retencion_bhe_f29'])) ?></div>
                 <small style="color: var(--text-muted);">Bruto BHE: <?= e(formatoClp($resumenContable['honorarios_bruto'])) ?></small>
             </div>
