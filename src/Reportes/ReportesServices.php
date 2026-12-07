@@ -5,9 +5,9 @@ declare(strict_types=1);
 /**
  * Servicio de Reportes Contables y Estados Financieros (Chile - Normativa SII).
  *
- * Genera Libro Mayor con saldo móvil, Balance Tributario de 8 Columnas
- * (Sumas, Saldos, Inventario y Resultado), Estado de Resultados clasificado
- * y métricas ejecutivas por empresa/período mediante aritmética exacta BCMath.
+ * Genera Libro Diario foliado, Libro Mayor con saldo móvil, Balance Tributario
+ * de 8 Columnas (Sumas, Saldos, Inventario y Resultado), Estado de Resultados
+ * clasificado, Borrador Formulario 29 (SII) y métricas ejecutivas mediante BCMath.
  */
 class ReportesService
 {
@@ -19,21 +19,122 @@ class ReportesService
     }
 
     /**
+     * Genera el Libro Diario Oficial Foliado (Art. 25 Código de Comercio),
+     * listando los asientos cronológicos con el detalle completo de cargos y abonos.
+     *
+     * @param int         $empresaId
+     * @param int|null    $periodoId
+     * @param string|null $fechaDesde
+     * @param string|null $fechaHasta
+     * @return array{
+     *     asientos: array<int, array<string, mixed>>,
+     *     totales: array{cantidad_asientos: int, debe: string, haber: string, cuadrado: bool}
+     * }
+     */
+    public function obtenerLibroDiario(
+        int $empresaId,
+        ?int $periodoId = null,
+        ?string $fechaDesde = null,
+        ?string $fechaHasta = null
+    ): array {
+        if ($empresaId <= 0) {
+            throw new InvalidArgumentException('El ID de empresa es obligatorio.');
+        }
+
+        $condiciones = ['a.empresa_id = :empresa_id'];
+        $parametros  = [':empresa_id' => $empresaId];
+
+        if ($periodoId !== null && $periodoId > 0) {
+            $condiciones[] = 'a.periodo_id = :periodo_id';
+            $parametros[':periodo_id'] = $periodoId;
+        }
+
+        if ($fechaDesde !== null && $this->esFechaValida($fechaDesde)) {
+            $condiciones[] = 'a.fecha >= :fecha_desde';
+            $parametros[':fecha_desde'] = $fechaDesde;
+        }
+
+        if ($fechaHasta !== null && $this->esFechaValida($fechaHasta)) {
+            $condiciones[] = 'a.fecha <= :fecha_hasta';
+            $parametros[':fecha_hasta'] = $fechaHasta;
+        }
+
+        $whereSql = implode(' AND ', $condiciones);
+
+        $sql = "SELECT a.id AS asiento_id,
+                        a.numero_asiento,
+                        a.fecha,
+                        a.tipo_asiento,
+                        a.glosa AS glosa_asiento,
+                        a.total_debe AS cabecera_debe,
+                        a.total_haber AS cabecera_haber,
+                        da.id AS linea_id,
+                        da.debe,
+                        da.haber,
+                        da.glosa_linea,
+                        pc.codigo AS cuenta_codigo,
+                        pc.nombre AS cuenta_nombre
+                FROM asientos a
+                INNER JOIN detalle_asientos da ON da.asiento_id = a.id
+                INNER JOIN plan_cuentas pc ON pc.id = da.cuenta_id AND pc.empresa_id = a.empresa_id
+                WHERE {$whereSql}
+                ORDER BY a.fecha ASC, a.numero_asiento ASC, da.id ASC";
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($parametros);
+
+        $asientosMap = [];
+        $totalDebeDec = '0.0000';
+        $totalHaberDec = '0.0000';
+
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $aid = (int)$row['asiento_id'];
+            if (!isset($asientosMap[$aid])) {
+                $asientosMap[$aid] = [
+                    'asiento_id'     => $aid,
+                    'numero_asiento' => (int)$row['numero_asiento'],
+                    'fecha'          => (string)$row['fecha'],
+                    'tipo_asiento'   => (string)$row['tipo_asiento'],
+                    'glosa'          => (string)$row['glosa_asiento'],
+                    'total_debe'     => $this->bcround((string)$row['cabecera_debe'], 0),
+                    'total_haber'    => $this->bcround((string)$row['cabecera_haber'], 0),
+                    'lineas'         => [],
+                ];
+            }
+
+            $debeDec  = bcadd((string)$row['debe'], '0', 4);
+            $haberDec = bcadd((string)$row['haber'], '0', 4);
+
+            $totalDebeDec  = bcadd($totalDebeDec, $debeDec, 4);
+            $totalHaberDec = bcadd($totalHaberDec, $haberDec, 4);
+
+            $asientosMap[$aid]['lineas'][] = [
+                'linea_id'      => (int)$row['linea_id'],
+                'cuenta_codigo' => (string)$row['cuenta_codigo'],
+                'cuenta_nombre' => (string)$row['cuenta_nombre'],
+                'glosa_linea'   => (string)($row['glosa_linea'] ?? ''),
+                'debe'          => $this->bcround($debeDec, 0),
+                'haber'         => $this->bcround($haberDec, 0),
+            ];
+        }
+
+        $totalDebeClp  = $this->bcround($totalDebeDec, 0);
+        $totalHaberClp = $this->bcround($totalHaberDec, 0);
+
+        return [
+            'asientos' => array_values($asientosMap),
+            'totales'  => [
+                'cantidad_asientos' => count($asientosMap),
+                'debe'              => $totalDebeClp,
+                'haber'             => $totalHaberClp,
+                'cuadrado'          => bccomp($totalDebeClp, $totalHaberClp, 0) === 0,
+            ],
+        ];
+    }
+
+    /**
      * Genera el Libro Mayor detallado de una cuenta contable de la empresa,
      * calculando saldo anterior (si se filtra por fechaDesde) y saldo móvil.
-     *
-     * @param int         $empresaId  ID de la empresa (Multi-tenancy)
-     * @param int         $cuentaId   ID de la cuenta en `plan_cuentas`
-     * @param int|null    $periodoId  Filtro opcional por período fiscal
-     * @param string|null $fechaDesde Filtro opcional fecha inicio (YYYY-MM-DD)
-     * @param string|null $fechaHasta Filtro opcional fecha término (YYYY-MM-DD)
-     * @return array{
-     *     cuenta: array<string, mixed>,
-     *     saldo_anterior: string,
-     *     movimientos: array<int, array<string, mixed>>,
-     *     totales: array{debe: string, haber: string, saldo_final: string, tipo_saldo: string}
-     * }
-     * @throws InvalidArgumentException|RuntimeException
      */
     public function obtenerLibroMayor(
         int $empresaId,
@@ -65,7 +166,6 @@ class ReportesService
         $esDeudora     = ($cuenta['naturaleza'] === 'DEUDORA');
         $saldoAnterior = '0.0000';
 
-        // Calcular saldo acumulado previo si se filtra por fechaDesde
         if ($fechaDesde !== null && $this->esFechaValida($fechaDesde)) {
             $prevCondiciones = [
                 'a.empresa_id = :empresa_id',
@@ -101,7 +201,6 @@ class ReportesService
                 : bcsub($prevHaber, $prevDebe, 4);
         }
 
-        // Consultar movimientos cronológicos del rango solicitado
         $condiciones = [
             'a.empresa_id = :empresa_id',
             'da.cuenta_id = :cuenta_id',
@@ -197,17 +296,6 @@ class ReportesService
     /**
      * Genera el Balance Tributario de 8 Columnas (Sumas, Saldos, Inventario y Resultado)
      * conforme al estándar contable y tributario del SII en Chile.
-     *
-     * @param int         $empresaId  ID de la empresa
-     * @param int|null    $periodoId  Filtro opcional por período específico
-     * @param string|null $fechaHasta Filtro opcional acumulado hasta fecha (YYYY-MM-DD)
-     * @return array{
-     *     filas: array<int, array<string, mixed>>,
-     *     subtotales: array<string, string>,
-     *     resultado_ejercicio: array{monto: string, tipo: string},
-     *     totales_iguales: array<string, string>,
-     *     cuadrado: bool
-     * }
      */
     public function obtenerBalanceTributario(
         int $empresaId,
@@ -273,18 +361,24 @@ class ReportesService
         $filas = [];
 
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-            $debito  = $this->bcround((string)$row['sum_debe'], 0);
-            $credito = $this->bcround((string)$row['sum_haber'], 0);
+            // Aritmética exacta a 4 decimales antes de redondear a pesos chilenos
+            $debitoDec  = bcadd((string)$row['sum_debe'], '0', 4);
+            $creditoDec = bcadd((string)$row['sum_haber'], '0', 4);
 
-            $saldoDeudor   = '0';
-            $saldoAcreedor = '0';
+            $saldoDeudorDec   = '0.0000';
+            $saldoAcreedorDec = '0.0000';
 
-            $comparacion = bccomp($debito, $credito, 0);
+            $comparacion = bccomp($debitoDec, $creditoDec, 4);
             if ($comparacion > 0) {
-                $saldoDeudor = bcsub($debito, $credito, 0);
+                $saldoDeudorDec = bcsub($debitoDec, $creditoDec, 4);
             } elseif ($comparacion < 0) {
-                $saldoAcreedor = bcsub($credito, $debito, 0);
+                $saldoAcreedorDec = bcsub($creditoDec, $debitoDec, 4);
             }
+
+            $debito        = $this->bcround($debitoDec, 0);
+            $credito       = $this->bcround($creditoDec, 0);
+            $saldoDeudor   = $this->bcround($saldoDeudorDec, 0);
+            $saldoAcreedor = $this->bcround($saldoAcreedorDec, 0);
 
             $activo   = '0';
             $pasivo   = '0';
@@ -297,7 +391,6 @@ class ReportesService
                 $activo = $saldoDeudor;
                 $pasivo = $saldoAcreedor;
             } else {
-                // INGRESO, COSTO, GASTO -> Columnas de Resultado
                 $perdida  = $saldoDeudor;
                 $ganancia = $saldoAcreedor;
             }
@@ -328,20 +421,17 @@ class ReportesService
             ];
         }
 
-        // Determinación del Resultado del Ejercicio (Ganancias - Pérdidas)
         $diferenciaResultado = bcsub($subtotales['ganancia'], $subtotales['perdida'], 0);
         $compResultado       = bccomp($diferenciaResultado, '0', 0);
 
         $totalesIguales = $subtotales;
 
         if ($compResultado > 0) {
-            // Utilidad del Ejercicio: se suma en Pérdida y en Pasivo (Patrimonio) para cuadrar columnas
             $montoResultado            = $diferenciaResultado;
             $tipoResultado             = 'UTILIDAD';
             $totalesIguales['perdida'] = bcadd($totalesIguales['perdida'], $montoResultado, 0);
             $totalesIguales['pasivo']  = bcadd($totalesIguales['pasivo'], $montoResultado, 0);
         } elseif ($compResultado < 0) {
-            // Pérdida del Ejercicio: se suma en Ganancia y en Activo para cuadrar columnas
             $montoResultado             = bcsub('0', $diferenciaResultado, 0);
             $tipoResultado              = 'PERDIDA';
             $totalesIguales['ganancia'] = bcadd($totalesIguales['ganancia'], $montoResultado, 0);
@@ -373,24 +463,6 @@ class ReportesService
     /**
      * Genera el Estado de Resultados clasificado (Ingresos, Costos, Margen Bruto,
      * Gastos Operacionales y Resultado Neto) para una empresa y rango de fechas/período.
-     *
-     * @param int         $empresaId
-     * @param int|null    $periodoId
-     * @param string|null $fechaDesde
-     * @param string|null $fechaHasta
-     * @return array{
-     *     ingresos: array<int, array<string, mixed>>,
-     *     costos: array<int, array<string, mixed>>,
-     *     gastos: array<int, array<string, mixed>>,
-     *     resumen: array{
-     *         total_ingresos: string,
-     *         total_costos: string,
-     *         margen_bruto: string,
-     *         total_gastos: string,
-     *         resultado_neto: string,
-     *         estado: string
-     *     }
-     * }
      */
     public function obtenerEstadoResultados(
         int $empresaId,
@@ -404,6 +476,7 @@ class ReportesService
 
         $condiciones = [
             'pc.empresa_id = :empresa_id',
+            'pc.es_imputable = 1',
             "pc.tipo IN ('INGRESO', 'COSTO', 'GASTO')",
             'a.empresa_id = :empresa_id_asiento',
         ];
@@ -455,12 +528,11 @@ class ReportesService
         $totalGastos   = '0';
 
         while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-            $debe  = $this->bcround((string)$row['total_debe'], 0);
-            $haber = $this->bcround((string)$row['total_haber'], 0);
+            $debeDec  = bcadd((string)$row['total_debe'], '0', 4);
+            $haberDec = bcadd((string)$row['total_haber'], '0', 4);
 
             if ($row['tipo'] === 'INGRESO') {
-                // Naturaleza acreedora: Haber - Debe
-                $saldo = bcsub($haber, $debe, 0);
+                $saldo = $this->bcround(bcsub($haberDec, $debeDec, 4), 0);
                 if (bccomp($saldo, '0', 0) === 0) {
                     continue;
                 }
@@ -473,8 +545,7 @@ class ReportesService
                     'monto'      => $saldo,
                 ];
             } elseif ($row['tipo'] === 'COSTO') {
-                // Naturaleza deudora: Debe - Haber
-                $saldo = bcsub($debe, $haber, 0);
+                $saldo = $this->bcround(bcsub($debeDec, $haberDec, 4), 0);
                 if (bccomp($saldo, '0', 0) === 0) {
                     continue;
                 }
@@ -487,8 +558,7 @@ class ReportesService
                     'monto'      => $saldo,
                 ];
             } else {
-                // GASTO - Naturaleza deudora: Debe - Haber
-                $saldo = bcsub($debe, $haber, 0);
+                $saldo = $this->bcround(bcsub($debeDec, $haberDec, 4), 0);
                 if (bccomp($saldo, '0', 0) === 0) {
                     continue;
                 }
@@ -525,12 +595,179 @@ class ReportesService
     }
 
     /**
-     * Obtiene indicadores consolidados para el Dashboard ejecutivo del Contador
-     * sobre la empresa cliente y período fiscal activos.
+     * Genera el Borrador Tributario Mensual del Formulario 29 (SII Chile)
+     * consolidando Débito Fiscal, Crédito Fiscal, Remanente/IVA Determinado,
+     * Retención BHE 15,25% (Cód. 151) y Base Imponible PPM (Cód. 563).
      *
      * @param int $empresaId
      * @param int $periodoId
      * @return array<string, mixed>
+     */
+    public function obtenerBorradorF29(int $empresaId, int $periodoId): array
+    {
+        if ($empresaId <= 0 || $periodoId <= 0) {
+            throw new InvalidArgumentException('Los parámetros empresa_id y periodo_id son obligatorios.');
+        }
+
+        $stmtRcv = $this->pdo->prepare("
+            SELECT tipo_operacion,
+                   tipo_documento_sii,
+                   COUNT(*) AS cantidad_docs,
+                   COALESCE(SUM(monto_exento), 0) AS sum_exento,
+                   COALESCE(SUM(monto_neto), 0) AS sum_neto,
+                   COALESCE(SUM(monto_iva), 0) AS sum_iva,
+                   COALESCE(SUM(iva_no_recuperable), 0) AS sum_iva_no_recup,
+                   COALESCE(SUM(monto_impuesto_adicional), 0) AS sum_imp_adic
+            FROM libro_compras_ventas
+            WHERE empresa_id = :empresa_id
+              AND periodo_id = :periodo_id
+              AND estado = 'VIGENTE'
+            GROUP BY tipo_operacion, tipo_documento_sii
+        ");
+        $stmtRcv->execute([
+            ':empresa_id' => $empresaId,
+            ':periodo_id' => $periodoId,
+        ]);
+
+        // Débito Fiscal (Ventas)
+        $ventasDocsCant     = 0;
+        $ventasNeto         = '0';
+        $ventasExento       = '0';
+        $debitoFacturas     = '0'; // Cód. 502
+        $ncVentasCant       = 0;
+        $ncVentasNeto       = '0';
+        $ncVentasIva        = '0'; // Cód. 510
+
+        // Crédito Fiscal (Compras)
+        $comprasDocsCant    = 0;
+        $comprasNeto        = '0';
+        $comprasExento      = '0';
+        $creditoFacturas    = '0'; // Cód. 520
+        $ivaNoRecuperable   = '0';
+        $ncComprasCant      = 0;
+        $ncComprasNeto      = '0';
+        $ncComprasIva       = '0'; // Cód. 528
+
+        while ($r = $stmtRcv->fetch(PDO::FETCH_ASSOC)) {
+            $op     = (string)$r['tipo_operacion'];
+            $dte    = (int)$r['tipo_documento_sii'];
+            $cant   = (int)$r['cantidad_docs'];
+            $exento = $this->bcround((string)$r['sum_exento'], 0);
+            $neto   = $this->bcround((string)$r['sum_neto'], 0);
+            $iva    = $this->bcround((string)$r['sum_iva'], 0);
+            $noRec  = $this->bcround((string)$r['sum_iva_no_recup'], 0);
+
+            if ($op === 'VENTA') {
+                if ($dte === 61) {
+                    $ncVentasCant += $cant;
+                    $ncVentasNeto  = bcadd($ncVentasNeto, $neto, 0);
+                    $ncVentasIva   = bcadd($ncVentasIva, $iva, 0);
+                } else {
+                    $ventasDocsCant += $cant;
+                    $ventasNeto      = bcadd($ventasNeto, $neto, 0);
+                    $ventasExento    = bcadd($ventasExento, $exento, 0);
+                    $debitoFacturas  = bcadd($debitoFacturas, $iva, 0);
+                }
+            } elseif ($op === 'COMPRA') {
+                if ($dte === 61) {
+                    $ncComprasCant += $cant;
+                    $ncComprasNeto  = bcadd($ncComprasNeto, $neto, 0);
+                    $ncComprasIva   = bcadd($ncComprasIva, $iva, 0);
+                } else {
+                    $comprasDocsCant  += $cant;
+                    $comprasNeto       = bcadd($comprasNeto, $neto, 0);
+                    $comprasExento     = bcadd($comprasExento, $exento, 0);
+                    $creditoFacturas   = bcadd($creditoFacturas, $iva, 0);
+                    $ivaNoRecuperable  = bcadd($ivaNoRecuperable, $noRec, 0);
+                }
+            }
+        }
+
+        // Totales Débito y Crédito Fiscal
+        $totalDebitoFiscal  = bcsub($debitoFacturas, $ncVentasIva, 0);   // Cód. 538
+        $totalCreditoFiscal = bcsub($creditoFacturas, $ncComprasIva, 0); // Crédito Fiscal neto
+
+        // Determinación IVA: Cód. 89 (A pagar) vs Cód. 77 (Remanente)
+        $diferenciaIva = bcsub($totalDebitoFiscal, $totalCreditoFiscal, 0);
+        if (bccomp($diferenciaIva, '0', 0) > 0) {
+            $ivaDeterminadoPagar = $diferenciaIva;
+            $remanenteCredito    = '0';
+        } elseif (bccomp($diferenciaIva, '0', 0) < 0) {
+            $ivaDeterminadoPagar = '0';
+            $remanenteCredito    = bcsub('0', $diferenciaIva, 0);
+        } else {
+            $ivaDeterminadoPagar = '0';
+            $remanenteCredito    = '0';
+        }
+
+        // Honorarios BHE 2026 (15,25% - Código 151)
+        $stmtBhe = $this->pdo->prepare("
+            SELECT COUNT(*) AS cantidad_bhe,
+                   COALESCE(SUM(monto_bruto), 0) AS total_bruto,
+                   COALESCE(SUM(monto_retencion), 0) AS total_retencion
+            FROM libro_honorarios
+            WHERE empresa_id = :empresa_id
+              AND periodo_id = :periodo_id
+              AND estado = 'VIGENTE'
+        ");
+        $stmtBhe->execute([
+            ':empresa_id' => $empresaId,
+            ':periodo_id' => $periodoId,
+        ]);
+        $bhe = $stmtBhe->fetch(PDO::FETCH_ASSOC);
+
+        $cantidadBhe     = (int)($bhe['cantidad_bhe'] ?? 0);
+        $honorariosBruto = $this->bcround((string)($bhe['total_bruto'] ?? '0'), 0);
+        $retencionBhe151 = $this->bcround((string)($bhe['total_retencion'] ?? '0'), 0);
+
+        // Base Imponible PPM (Código 563): Ventas Netas - NC Ventas Netas + Ventas Exentas
+        $baseImponiblePpm = bcadd(bcsub($ventasNeto, $ncVentasNeto, 0), $ventasExento, 0);
+        if (bccomp($baseImponiblePpm, '0', 0) < 0) {
+            $baseImponiblePpm = '0';
+        }
+
+        // Total Impuestos Determinados antes de PPM (Cód. 89 + Cód. 151)
+        $totalImpuestosSinPpm = bcadd($ivaDeterminadoPagar, $retencionBhe151, 0);
+
+        return [
+            'debito_fiscal' => [
+                'cantidad_docs'      => $ventasDocsCant,
+                'ventas_netas'       => $ventasNeto,
+                'ventas_exentas_586' => $ventasExento,
+                'debito_dte_502'     => $debitoFacturas,
+                'cantidad_nc'        => $ncVentasCant,
+                'nc_neto'            => $ncVentasNeto,
+                'nc_debito_510'      => $ncVentasIva,
+                'total_debito_538'   => $totalDebitoFiscal,
+            ],
+            'credito_fiscal' => [
+                'cantidad_docs'      => $comprasDocsCant,
+                'compras_netas'      => $comprasNeto,
+                'compras_exentas_562'=> $comprasExento,
+                'credito_dte_520'    => $creditoFacturas,
+                'iva_no_recuperable' => $ivaNoRecuperable,
+                'cantidad_nc'        => $ncComprasCant,
+                'nc_neto'            => $ncComprasNeto,
+                'nc_credito_528'     => $ncComprasIva,
+                'total_credito'      => $totalCreditoFiscal,
+            ],
+            'determinacion_iva' => [
+                'iva_pagar_89' => $ivaDeterminadoPagar,
+                'remanente_77' => $remanenteCredito,
+            ],
+            'retenciones_y_ppm' => [
+                'cantidad_bhe'          => $cantidadBhe,
+                'honorarios_bruto'      => $honorariosBruto,
+                'retencion_bhe_151'     => $retencionBhe151,
+                'base_imponible_ppm_563'=> $baseImponiblePpm,
+            ],
+            'total_f29_sin_ppm' => $totalImpuestosSinPpm,
+        ];
+    }
+
+    /**
+     * Obtiene indicadores consolidados para el Dashboard ejecutivo del Contador
+     * sobre la empresa cliente y período fiscal activos.
      */
     public function obtenerResumenDashboard(int $empresaId, int $periodoId): array
     {
@@ -540,8 +777,8 @@ class ReportesService
 
         $balance    = $this->obtenerBalanceTributario($empresaId, $periodoId);
         $resultados = $this->obtenerEstadoResultados($empresaId, $periodoId);
+        $f29        = $this->obtenerBorradorF29($empresaId, $periodoId);
 
-        // Total de asientos registrados en el período
         $stmtAsientos = $this->pdo->prepare("
             SELECT COUNT(*) FROM asientos
             WHERE empresa_id = :empresa_id AND periodo_id = :periodo_id
@@ -551,21 +788,6 @@ class ReportesService
             ':periodo_id' => $periodoId,
         ]);
         $totalAsientos = (int)$stmtAsientos->fetchColumn();
-
-        // Retención BHE 15.25% vigente del período (F29 Código 151)
-        $stmtBhe = $this->pdo->prepare("
-            SELECT COALESCE(SUM(monto_bruto), 0) AS total_bruto,
-                    COALESCE(SUM(monto_retencion), 0) AS total_retencion
-            FROM libro_honorarios
-            WHERE empresa_id = :empresa_id
-                AND periodo_id = :periodo_id
-                AND estado = 'VIGENTE'
-        ");
-        $stmtBhe->execute([
-            ':empresa_id' => $empresaId,
-            ':periodo_id' => $periodoId,
-        ]);
-        $bhe = $stmtBhe->fetch(PDO::FETCH_ASSOC);
 
         return [
             'total_activo'         => $balance['subtotales']['activo'],
@@ -577,8 +799,12 @@ class ReportesService
             'resultado_neto'       => $resultados['resumen']['resultado_neto'],
             'estado_resultado'     => $resultados['resumen']['estado'],
             'total_asientos'       => $totalAsientos,
-            'honorarios_bruto'     => $this->bcround((string)($bhe['total_bruto'] ?? '0'), 0),
-            'retencion_bhe_f29'    => $this->bcround((string)($bhe['total_retencion'] ?? '0'), 0),
+            'honorarios_bruto'     => $f29['retenciones_y_ppm']['honorarios_bruto'],
+            'retencion_bhe_f29'    => $f29['retenciones_y_ppm']['retencion_bhe_151'],
+            'iva_debito_538'       => $f29['debito_fiscal']['total_debito_538'],
+            'iva_credito_total'    => $f29['credito_fiscal']['total_credito'],
+            'iva_pagar_89'         => $f29['determinacion_iva']['iva_pagar_89'],
+            'remanente_iva_77'     => $f29['determinacion_iva']['remanente_77'],
         ];
     }
 

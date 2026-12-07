@@ -549,6 +549,158 @@ final class ExportadorReportesService
         return $contenido;
     }
 
+
+    /**
+     * Genera la exportación del Libro Diario Foliado (Art. 25 Código de Comercio).
+     */
+    public function exportarLibroDiario(array $empresa, array $periodo, string $formato = 'xls'): array
+    {
+        $empresaId   = (int)$empresa['id'];
+        $periodoId   = (int)$periodo['id'];
+        $libroDiario = $this->reportesService->obtenerLibroDiario($empresaId, $periodoId);
+
+        $slugEmpresa = $this->slugArchivo((string)$empresa['rut']);
+        $tagPeriodo  = sprintf('%04d-%02d', (int)$periodo['anio'], (int)$periodo['mes']);
+
+        if (strtolower($formato) === 'csv') {
+            $rowsCsv = [
+                ['LIBRO DIARIO OFICIAL FOLIADO - SII CHILE'],
+                ['Razón Social', (string)$empresa['razon_social'], 'RUT', (string)$empresa['rut']],
+                ['Período Fiscal', $tagPeriodo, 'Asientos', (string)$libroDiario['totales']['cantidad_asientos']],
+                [],
+                ['Folio', 'Fecha', 'Tipo', 'Código Cuenta', 'Cuenta Contable', 'Glosa / Detalle', 'Debe', 'Haber'],
+            ];
+
+            foreach ($libroDiario['asientos'] as $a) {
+                foreach ($a['lineas'] as $idx => $l) {
+                    $glosa = $l['glosa_linea'] !== '' ? $l['glosa_linea'] : $a['glosa'];
+                    $rowsCsv[] = [
+                        $idx === 0 ? (string)$a['numero_asiento'] : '',
+                        $idx === 0 ? (string)$a['fecha'] : '',
+                        $idx === 0 ? (string)$a['tipo_asiento'] : '',
+                        (string)$l['cuenta_codigo'],
+                        (string)$l['cuenta_nombre'],
+                        (string)$glosa,
+                        (string)$l['debe'],
+                        (string)$l['haber'],
+                    ];
+                }
+            }
+
+            $rowsCsv[] = [
+                '', '', '', '', 'TOTALES LIBRO DIARIO', '',
+                $libroDiario['totales']['debe'],
+                $libroDiario['totales']['haber'],
+            ];
+
+            return [
+                'filename' => "Libro_Diario_{$slugEmpresa}_{$tagPeriodo}.csv",
+                'mime'     => 'text/csv; charset=UTF-8',
+                'content'  => $this->construirCsvUtf8Bom($rowsCsv),
+            ];
+        }
+
+        $filasXlsx = $this->encabezadoFilasXlsx('Libro Diario Oficial Foliado (SII Chile)', $empresa, $periodo);
+        $filasXlsx[] = ['style' => 'header', 'cells' => [
+            'Folio', 'Fecha', 'Tipo', 'Código', 'Cuenta Contable', 'Glosa / Detalle', 'Debe', 'Haber',
+        ]];
+
+        foreach ($libroDiario['asientos'] as $a) {
+            foreach ($a['lineas'] as $idx => $l) {
+                $glosa = $l['glosa_linea'] !== '' ? $l['glosa_linea'] : $a['glosa'];
+                $filasXlsx[] = ['style' => 'normal', 'cells' => [
+                    $idx === 0 ? (string)$a['numero_asiento'] : '',
+                    $idx === 0 ? (string)$a['fecha'] : '',
+                    $idx === 0 ? (string)$a['tipo_asiento'] : '',
+                    (string)$l['cuenta_codigo'],
+                    (string)$l['cuenta_nombre'],
+                    (string)$glosa,
+                    (int)$l['debe'],
+                    (int)$l['haber'],
+                ]];
+            }
+        }
+
+        $filasXlsx[] = ['style' => 'total', 'cells' => [
+            '', '', '', '', 'TOTALES LIBRO DIARIO', '',
+            (int)$libroDiario['totales']['debe'],
+            (int)$libroDiario['totales']['haber'],
+        ]];
+
+        return [
+            'filename' => "Libro_Diario_{$slugEmpresa}_{$tagPeriodo}.xlsx",
+            'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'content'  => $this->construirXlsxNativo('Libro Diario', $filasXlsx, [10, 14, 14, 14, 30, 38, 16, 16]),
+        ];
+    }
+
+    /**
+     * Genera la exportación del Borrador Tributario Formulario 29 (SII Chile).
+     */
+    public function exportarBorradorF29(array $empresa, array $periodo, string $formato = 'xls'): array
+    {
+        $empresaId = (int)$empresa['id'];
+        $periodoId = (int)$periodo['id'];
+        $f29       = $this->reportesService->obtenerBorradorF29($empresaId, $periodoId);
+
+        $slugEmpresa = $this->slugArchivo((string)$empresa['rut']);
+        $tagPeriodo  = sprintf('%04d-%02d', (int)$periodo['anio'], (int)$periodo['mes']);
+
+        $lineas = [
+            ['DÉBITO FISCAL (VENTAS)', '', '', ''],
+            ['503 / 502', 'Facturas y DTE de Venta Emitidos', (string)$f29['debito_fiscal']['cantidad_docs'], $f29['debito_fiscal']['debito_dte_502']],
+            ['509 / 510', 'Notas de Crédito Emitidas (Rebaja Débito)', (string)$f29['debito_fiscal']['cantidad_nc'], '-' . $f29['debito_fiscal']['nc_debito_510']],
+            ['586', 'Ventas y Servicios Exentos o No Gravados', '', $f29['debito_fiscal']['ventas_exentas_586']],
+            ['538', 'TOTAL DÉBITO FISCAL DEL PERÍODO', '', $f29['debito_fiscal']['total_debito_538']],
+            ['CRÉDITO FISCAL (COMPRAS)', '', '', ''],
+            ['519 / 520', 'Facturas y DTE de Compra Recibidos (Con Derecho a Crédito)', (string)$f29['credito_fiscal']['cantidad_docs'], $f29['credito_fiscal']['credito_dte_520']],
+            ['527 / 528', 'Notas de Crédito Recibidas (Rebaja Crédito)', (string)$f29['credito_fiscal']['cantidad_nc'], '-' . $f29['credito_fiscal']['nc_credito_528']],
+            ['562', 'Compras Internas Exentas o No Gravadas', '', $f29['credito_fiscal']['compras_exentas_562']],
+            ['---', 'TOTAL CRÉDITO FISCAL NETO DEL PERÍODO', '', $f29['credito_fiscal']['total_credito']],
+            ['DETERMINACIÓN DE IVA Y RETENCIONES', '', '', ''],
+            ['89', 'IVA Determinado a Pagar', '', $f29['determinacion_iva']['iva_pagar_89']],
+            ['77', 'Remanente de Crédito Fiscal para Período Siguiente', '', $f29['determinacion_iva']['remanente_77']],
+            ['151', 'Retención Impuesto 2ª Categoría BHE (Tasa 2026: 15,25%)', (string)$f29['retenciones_y_ppm']['cantidad_bhe'], $f29['retenciones_y_ppm']['retencion_bhe_151']],
+            ['563', 'Base Imponible PPM Obligatorio (Ingresos Netos)', '', $f29['retenciones_y_ppm']['base_imponible_ppm_563']],
+            ['TOTAL', 'TOTAL IMPUESTOS DETERMINADOS F29 (ANTES DE PPM)', '', $f29['total_f29_sin_ppm']],
+        ];
+
+        if (strtolower($formato) === 'csv') {
+            $rowsCsv = [
+                ['BORRADOR FORMULARIO 29 - DECLARACIÓN MENSUAL SII CHILE'],
+                ['Razón Social', (string)$empresa['razon_social'], 'RUT', (string)$empresa['rut']],
+                ['Período Tributario', $tagPeriodo, 'Régimen', (string)$empresa['regimen_tributario']],
+                [],
+                ['Código SII', 'Concepto Tributario', 'Cant. Docs', 'Monto (CLP)'],
+            ];
+            foreach ($lineas as $l) {
+                $rowsCsv[] = $l;
+            }
+            return [
+                'filename' => "Borrador_F29_{$slugEmpresa}_{$tagPeriodo}.csv",
+                'mime'     => 'text/csv; charset=UTF-8',
+                'content'  => $this->construirCsvUtf8Bom($rowsCsv),
+            ];
+        }
+
+        $filasXlsx = $this->encabezadoFilasXlsx('Borrador Formulario 29 (Declaración Mensual SII)', $empresa, $periodo);
+        $filasXlsx[] = ['style' => 'header', 'cells' => ['Código SII', 'Concepto Tributario', 'Cant. Docs', 'Monto (CLP)']];
+
+        foreach ($lineas as $l) {
+            $esSeccion = $l[3] === '';
+            $esTotal   = in_array($l[0], ['538', '---', 'TOTAL'], true);
+            $style     = $esSeccion ? 'section' : ($esTotal ? 'total' : 'normal');
+            $montoCell = $esSeccion ? '' : (int)$l[3];
+            $filasXlsx[] = ['style' => $style, 'cells' => [$l[0], $l[1], $l[2], $montoCell]];
+        }
+
+        return [
+            'filename' => "Borrador_F29_{$slugEmpresa}_{$tagPeriodo}.xlsx",
+            'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'content'  => $this->construirXlsxNativo('Borrador F29', $filasXlsx, [14, 52, 14, 18]),
+        ];
+    }
+
     private function indiceAColumnaExcel(int $indice): string
     {
         $letra = '';

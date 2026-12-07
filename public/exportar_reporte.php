@@ -29,6 +29,8 @@ try {
     $archivo = match ($tipo) {
         'balance_8_columnas' => $exportadorService->exportarBalance8Columnas($empresaActiva, $periodoActivo, $formato),
         'estado_resultados'  => $exportadorService->exportarEstadoResultados($empresaActiva, $periodoActivo, $formato),
+        'libro_diario'       => $exportadorService->exportarLibroDiario($empresaActiva, $periodoActivo, $formato),
+        'borrador_f29'       => $exportadorService->exportarBorradorF29($empresaActiva, $periodoActivo, $formato),
         'libro_mayor'        => $exportadorService->exportarLibroMayor(
             $empresaActiva,
             $periodoActivo,

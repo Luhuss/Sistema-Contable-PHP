@@ -75,6 +75,9 @@ unset($_SESSION['flash_exito'], $_SESSION['flash_error']);
             <a href="resultados.php" class="nav-link <?= $paginaActual === 'resultados.php' ? 'activo' : '' ?>">
                 Estado de Resultados
             </a>
+            <a href="f29.php" class="nav-link <?= $paginaActual === 'f29.php' ? 'activo' : '' ?>">
+                Borrador F29 (SII)
+            </a>
         </nav>
 
         <div class="sidebar-footer">
