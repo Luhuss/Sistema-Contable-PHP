@@ -76,15 +76,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 $res['auto_conciliados'],
                 $res['pendientes']
             );
-            header('Location: conciliacion.php?cuenta_id=' . $cuentaBancoId);
-            exit;
+            redirigir('conciliacion.php?cuenta_id=' . $cuentaBancoId);
         }
 
         if ($accion === 'auto_conciliar') {
             $cant = $conciliacionService->ejecutarAutoConciliacion($empresaId, $periodoId, $cuentaBancoId, $usuarioId);
             $_SESSION['flash_exito'] = "Proceso automático finalizado: {$cant} movimientos conciliados.";
-            header('Location: conciliacion.php?cuenta_id=' . $cuentaBancoId);
-            exit;
+            redirigir('conciliacion.php?cuenta_id=' . $cuentaBancoId);
         }
 
         if ($accion === 'conciliar_manual') {
@@ -96,8 +94,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
 
             $conciliacionService->conciliarManual($empresaId, $movId, $detId, $usuarioId);
             $_SESSION['flash_exito'] = 'Movimiento conciliado correctamente con el Libro Mayor.';
-            header('Location: conciliacion.php?cuenta_id=' . $cuentaBancoId);
-            exit;
+            redirigir('conciliacion.php?cuenta_id=' . $cuentaBancoId);
         }
 
         if ($accion === 'ajustar_bancario') {
@@ -122,21 +119,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             );
 
             $_SESSION['flash_exito'] = "Ajuste bancario contabilizado (Asiento #{$asientoId}) y conciliado.";
-            header('Location: conciliacion.php?cuenta_id=' . $cuentaBancoId);
-            exit;
+            redirigir('conciliacion.php?cuenta_id=' . $cuentaBancoId);
         }
 
         if ($accion === 'desconciliar') {
             $movId = (int)($_POST['movimiento_id'] ?? 0);
             $conciliacionService->desconciliar($empresaId, $movId, $usuarioId);
             $_SESSION['flash_exito'] = 'Movimiento desvinculado y devuelto a estado PENDIENTE.';
-            header('Location: conciliacion.php?cuenta_id=' . $cuentaBancoId);
-            exit;
+            redirigir('conciliacion.php?cuenta_id=' . $cuentaBancoId);
         }
     } catch (Throwable $e) {
         $_SESSION['flash_error'] = $e->getMessage();
-        header('Location: conciliacion.php?cuenta_id=' . $cuentaBancoId);
-        exit;
+        redirigir('conciliacion.php?cuenta_id=' . $cuentaBancoId);
     }
 }
 

@@ -109,8 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             unset($_SESSION['periodo_activo_id']);
             $_SESSION['flash_exito'] = "Empresa cliente registrada con su Plan de Cuentas Base SII 2026 ({$totalCuentas} cuentas).";
 
-            header('Location: empresas.php');
-            exit;
+            redirigir('empresas.php');
         }
 
         if ($accion === 'seleccionar_empresa') {
@@ -135,8 +134,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             unset($_SESSION['periodo_activo_id']);
             $_SESSION['flash_exito'] = 'Contexto cambiado a la empresa seleccionada.';
 
-            header('Location: dashboard.php');
-            exit;
+            redirigir('dashboard.php');
         }
 
         if ($accion === 'crear_periodo') {
@@ -192,8 +190,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
 
             $_SESSION['flash_exito'] = 'Período fiscal ' . nombreMesChile($mes) . " {$anio} abierto correctamente.";
-            header('Location: empresas.php');
-            exit;
+            redirigir('empresas.php');
         }
 
         if ($accion === 'cambiar_estado_periodo') {
@@ -251,13 +248,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             );
 
             $_SESSION['flash_exito'] = 'Estado del período actualizado a ' . $nuevoEstado . '.';
-            header('Location: empresas.php');
-            exit;
+            redirigir('empresas.php');
         }
     } catch (Throwable $e) {
         $_SESSION['flash_error'] = $e->getMessage();
-        header('Location: empresas.php');
-        exit;
+        redirigir('empresas.php');
     }
 }
 

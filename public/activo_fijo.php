@@ -47,8 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
             $nuevoId = $activoFijoService->registrarActivo($empresaId, $datos, $usuarioId);
             $_SESSION['flash_exito'] = "Activo fijo #{$nuevoId} ({$datos['codigo_interno']}) incorporado al inventario tributario.";
 
-            header('Location: activo_fijo.php');
-            exit;
+            redirigir('activo_fijo.php');
         }
 
         if ($accion === 'centralizar_depreciacion') {
@@ -74,8 +73,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
                 formatoClp($res['total_depreciacion']),
                 $res['asiento_id']
             );
-            header('Location: activo_fijo.php');
-            exit;
+            redirigir('activo_fijo.php');
         }
 
         if ($accion === 'baja_activo') {
@@ -86,13 +84,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
             $activoFijoService->darDeBajaActivo($empresaId, $activoId, $motivo, $tipoBaja, $usuarioId);
             $_SESSION['flash_exito'] = "Activo fijo #{$activoId} dado de baja correctamente con registro en auditoría.";
 
-            header('Location: activo_fijo.php');
-            exit;
+            redirigir('activo_fijo.php');
         }
     } catch (Throwable $e) {
         $_SESSION['flash_error'] = $e->getMessage();
-        header('Location: activo_fijo.php');
-        exit;
+        redirigir('activo_fijo.php');
     }
 }
 

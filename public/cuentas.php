@@ -32,8 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
                 $_SESSION['flash_exito'] = 'El Plan Base SII 2026 ya se encontraba cargado en su totalidad para esta empresa.';
             }
 
-            header('Location: cuentas.php');
-            exit;
+            redirigir('cuentas.php');
         }
 
         if ($accion === 'crear_cuenta') {
@@ -51,8 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
             $planCuentasService->crearCuenta($empresaId, $datosCuenta, $usuarioId);
             $_SESSION['flash_exito'] = "Cuenta contable '{$datosCuenta['codigo']} - {$datosCuenta['nombre']}' creada correctamente.";
 
-            header('Location: cuentas.php');
-            exit;
+            redirigir('cuentas.php');
         }
 
         if ($accion === 'cambiar_estado') {
@@ -62,13 +60,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
             $planCuentasService->cambiarEstadoCuenta($empresaId, $cuentaId, $activar, $usuarioId);
             $_SESSION['flash_exito'] = 'Estado de la cuenta actualizado correctamente.';
 
-            header('Location: cuentas.php');
-            exit;
+            redirigir('cuentas.php');
         }
     } catch (Throwable $e) {
         $_SESSION['flash_error'] = $e->getMessage();
-        header('Location: cuentas.php');
-        exit;
+        redirigir('cuentas.php');
     }
 }
 
