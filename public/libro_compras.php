@@ -95,6 +95,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 throw new RuntimeException('La sesión de previsualización expiró. Vuelva a cargar el archivo CSV.');
             }
 
+            $indicesSel = isset($_POST['filas_seleccionadas']) && is_array($_POST['filas_seleccionadas'])
+                ? array_map('intval', $_POST['filas_seleccionadas'])
+                : [];
+            $cuentasFila = [];
+            if (isset($_POST['cuenta_fila']) && is_array($_POST['cuenta_fila'])) {
+                foreach ($_POST['cuenta_fila'] as $k => $v) {
+                    $cuentasFila[(int)$k] = (int)$v;
+                }
+            }
+
             $resLote = $importadorSii->importarLoteValidado(
                 $empresaId,
                 $periodoId,
@@ -106,7 +116,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                     'cuenta_impuesto_adicional_id' => $previewCsv['cuenta_impuesto_adicional_id'],
                     'prefijo_glosa'                => $previewCsv['prefijo_glosa'],
                 ],
-                $usuarioId
+                $usuarioId,
+                $indicesSel,
+                $cuentasFila
             );
 
             $tipoRedir = (string)$previewCsv['tipo_operacion'];
@@ -349,85 +361,113 @@ $nombresDte = [
     <?php if ($previewCsv !== null && $periodoActivo['estado'] === 'ABIERTO'): ?>
         <?php $resPrev = $previewCsv['resumen']; ?>
         <div class="card no-print" style="border-left: 4px solid #1d4ed8;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
-                <div>
-                    <h2 class="card-titulo" style="margin-bottom: 4px;">
-                        Previsualización RCV SII: <?= e($previewCsv['nombre_archivo']) ?> (<?= e($previewCsv['tipo_operacion']) ?>)
-                    </h2>
-                    <p style="font-size: 13px; color: var(--text-muted); margin: 0;">
-                        Total filas: <strong><?= (int)$resPrev['total'] ?></strong> &bull;
-                        Válidas nuevas: <strong style="color: #15803d;"><?= (int)$resPrev['validas'] ?></strong> &bull;
-                        Duplicadas: <strong><?= (int)$resPrev['duplicadas'] ?></strong> &bull;
-                        Con error: <strong style="color: #b91c1c;"><?= (int)$resPrev['errores'] ?></strong> &bull;
-                        Total a centralizar: <strong><?= e(formatoClp($resPrev['total_valido'])) ?></strong>
-                    </p>
-                </div>
-                <div style="display: flex; gap: 8px;">
-                    <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" style="display: inline;">
-                        <?= campoCsrf() ?>
-                        <input type="hidden" name="accion" value="cancelar_csv">
-                        <button type="submit" class="btn btn-secundario">Descartar</button>
-                    </form>
-                    <?php if ((int)$resPrev['validas'] > 0): ?>
-                        <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" style="display: inline;">
-                            <?= campoCsrf() ?>
-                            <input type="hidden" name="accion" value="confirmar_csv">
-                            <button type="submit" class="btn btn-primario">
-                                Confirmar e Importar <?= (int)$resPrev['validas'] ?> Documentos
-                            </button>
-                        </form>
-                    <?php endif; ?>
-                </div>
-            </div>
+            <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>">
+                <?= campoCsrf() ?>
+                <input type="hidden" name="accion" value="confirmar_csv">
 
-            <div class="tabla-responsive" style="max-height: 360px; overflow-y: auto;">
-                <table class="tabla-contable">
-                    <thead>
-                        <tr>
-                            <th>Línea</th>
-                            <th>DTE / Folio</th>
-                            <th>Fecha</th>
-                            <th>RUT / Contraparte</th>
-                            <th class="num">Exento</th>
-                            <th class="num">Neto</th>
-                            <th class="num">IVA</th>
-                            <th class="num">Total</th>
-                            <th>Estado Validación</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($previewCsv['filas'] as $f): ?>
-                            <?php
-                            $est = (string)$f['estado_validacion'];
-                            $badgeClass = match ($est) {
-                                'VALIDO'    => 'badge-vigente',
-                                'DUPLICADO' => 'badge-regimen',
-                                default     => 'badge-anulado',
-                            };
-                            ?>
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                    <div>
+                        <h2 class="card-titulo" style="margin-bottom: 4px;">
+                            Previsualización RCV SII: <?= e($previewCsv['nombre_archivo']) ?> (<?= e($previewCsv['tipo_operacion']) ?>)
+                        </h2>
+                        <p style="font-size: 13px; color: var(--text-muted); margin: 0;">
+                            Total filas: <strong><?= (int)$resPrev['total'] ?></strong> &bull;
+                            Válidas nuevas: <strong style="color: #15803d;"><?= (int)$resPrev['validas'] ?></strong> &bull;
+                            Duplicadas: <strong><?= (int)$resPrev['duplicadas'] ?></strong> &bull;
+                            Con error: <strong style="color: #b91c1c;"><?= (int)$resPrev['errores'] ?></strong> &bull;
+                            Total válido: <strong><?= e(formatoClp($resPrev['total_valido'])) ?></strong>
+                        </p>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button type="submit" formaction="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" name="accion" value="cancelar_csv" class="btn btn-secundario">
+                            Descartar
+                        </button>
+                        <?php if ((int)$resPrev['validas'] > 0): ?>
+                            <button type="submit" class="btn btn-primario">
+                                Confirmar e Importar Seleccionados
+                            </button>
+                        <?php endif; ?>
+                    </div>
+                </div>
+
+                <div class="tabla-responsive" style="max-height: 400px; overflow-y: auto;">
+                    <table class="tabla-contable">
+                        <thead>
                             <tr>
-                                <td>#<?= (int)$f['linea'] ?></td>
-                                <td>DTE <?= (int)$f['tipo_documento_sii'] ?> #<?= (int)$f['folio'] ?></td>
-                                <td><?= e((string)$f['fecha_emision']) ?></td>
-                                <td>
-                                    <strong><?= e((string)$f['rut_contraparte']) ?></strong><br>
-                                    <small style="color: var(--text-muted);"><?= e((string)$f['razon_social_contraparte']) ?></small>
-                                </td>
-                                <td class="num"><?= e(formatoClp((string)$f['monto_exento'])) ?></td>
-                                <td class="num"><?= e(formatoClp((string)$f['monto_neto'])) ?></td>
-                                <td class="num"><?= e(formatoClp((string)$f['monto_iva'])) ?></td>
-                                <td class="num"><strong><?= e(formatoClp((string)$f['monto_total'])) ?></strong></td>
-                                <td>
-                                    <span class="badge <?= $badgeClass ?>"><?= e($est) ?></span>
-                                    <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
-                                        <?= e((string)$f['mensaje_validacion']) ?>
-                                    </div>
-                                </td>
+                                <th style="width: 36px; text-align: center;">Inc.</th>
+                                <th>Línea</th>
+                                <th>DTE / Folio</th>
+                                <th>Fecha</th>
+                                <th>RUT / Contraparte</th>
+                                <th>Cuenta Imputación (Sugerida / Editable)</th>
+                                <th class="num">Exento</th>
+                                <th class="num">Neto</th>
+                                <th class="num">IVA</th>
+                                <th class="num">Total</th>
+                                <th>Estado</th>
                             </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($previewCsv['filas'] as $idxFila => $f): ?>
+                                <?php
+                                $est = (string)$f['estado_validacion'];
+                                $esValido = ($est === 'VALIDO');
+                                $badgeClass = match ($est) {
+                                    'VALIDO'    => 'badge-vigente',
+                                    'DUPLICADO' => 'badge-regimen',
+                                    default     => 'badge-anulado',
+                                };
+                                $cuentaSelFila = !empty($f['cuenta_sugerida_id'])
+                                    ? (int)$f['cuenta_sugerida_id']
+                                    : (int)$previewCsv['cuenta_resultado_id'];
+                                ?>
+                                <tr>
+                                    <td style="text-align: center;">
+                                        <?php if ($esValido): ?>
+                                            <input type="checkbox" name="filas_seleccionadas[]" value="<?= (int)$idxFila ?>" checked>
+                                        <?php else: ?>
+                                            &mdash;
+                                        <?php endif; ?>
+                                    </td>
+                                    <td>#<?= (int)$f['linea'] ?></td>
+                                    <td>DTE <?= (int)$f['tipo_documento_sii'] ?> #<?= (int)$f['folio'] ?></td>
+                                    <td><?= e((string)$f['fecha_emision']) ?></td>
+                                    <td>
+                                        <strong><?= e((string)$f['rut_contraparte']) ?></strong><br>
+                                        <small style="color: var(--text-muted);"><?= e((string)$f['razon_social_contraparte']) ?></small>
+                                    </td>
+                                    <td>
+                                        <?php if ($esValido): ?>
+                                            <select name="cuenta_fila[<?= (int)$idxFila ?>]" class="form-control" style="font-size: 12px; padding: 4px 6px; min-width: 190px;">
+                                                <?php foreach ($cuentasImputables as $ctaOpt): ?>
+                                                    <option value="<?= (int)$ctaOpt['id'] ?>" <?= (int)$ctaOpt['id'] === $cuentaSelFila ? 'selected' : '' ?>>
+                                                        <?= e($ctaOpt['codigo'] . ' - ' . $ctaOpt['nombre']) ?>
+                                                    </option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                            <?php if (!empty($f['cuenta_sugerida_id'])): ?>
+                                                <small style="color: #15803d; font-size: 11px;">Sugerida por historial RUT</small>
+                                            <?php endif; ?>
+                                        <?php else: ?>
+                                            <span style="color: var(--text-muted); font-size: 12px;">&mdash;</span>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="num"><?= e(formatoClp((string)$f['monto_exento'])) ?></td>
+                                    <td class="num"><?= e(formatoClp((string)$f['monto_neto'])) ?></td>
+                                    <td class="num"><?= e(formatoClp((string)$f['monto_iva'])) ?></td>
+                                    <td class="num"><strong><?= e(formatoClp((string)$f['monto_total'])) ?></strong></td>
+                                    <td>
+                                        <span class="badge <?= $badgeClass ?>"><?= e($est) ?></span>
+                                        <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">
+                                            <?= e((string)$f['mensaje_validacion']) ?>
+                                        </div>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </form>
         </div>
     <?php endif; ?>
 

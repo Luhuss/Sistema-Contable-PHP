@@ -3,17 +3,20 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/LibroComprasVentasService.php';
+require_once __DIR__ . '/CalculadoraImpuestosService.php';
 
 /**
  * Servicio de Importación Masiva del Registro de Compras y Ventas (RCV) CSV del SII Chile.
  *
- * Parsea archivos descargados desde el portal SII (codificación UTF-8/ISO-8859-1,
- * separador ';' o ','), valida cada documento y los centraliza en lote generando
- * sus registros tributarios y asientos contables mediante LibroComprasVentasService.
+ * Parsea archivos descargados desde el portal SII (codificación UTF-8/Windows-1252,
+ * separador ';' o ','), soporta columnas extendidas SII (IVA Uso Común, Sin Derecho a
+ * Crédito, Tabacos, Otros Impuestos), sugiere cuentas contables según historial por RUT
+ * y centraliza en lote dentro de una transacción ACID.
  */
 final class ImportadorRcvSiiService
 {
     private const DTE_SOPORTADOS = [33, 34, 39, 41, 46, 56, 61];
+    private const DTE_EXENTOS    = [34, 41];
 
     private PDO $pdo;
     private LibroComprasVentasService $rcvService;
@@ -26,18 +29,12 @@ final class ImportadorRcvSiiService
 
     /**
      * Analiza un archivo CSV del RCV SII sin escribir en la base de datos,
-     * retornando la vista previa fila por fila con su estado de validación.
+     * retornando la vista previa fila por fila con validación y cuenta sugerida por RUT.
      *
-     * @param string $rutaArchivo   Ruta temporal o definitiva del CSV
-     * @param int    $empresaId     ID de la empresa activa
-     * @param string $tipoOperacion 'COMPRA' o 'VENTA'
-     * @param int    $anioPeriodo   Año del período fiscal activo
-     * @param int    $mesPeriodo    Mes del período fiscal activo (1..12)
      * @return array{
-     *   filas: array<int, array<string, mixed>>,
-     *   resumen: array{total: int, validas: int, duplicadas: int, errores: int, neto_valido: string, iva_valido: string, total_valido: string}
+     *     filas: array<int, array<string, mixed>>,
+     *     resumen: array{total: int, validas: int, duplicadas: int, errores: int, neto_valido: string, iva_valido: string, total_valido: string}
      * }
-     * @throws RuntimeException
      */
     public function previsualizarCsv(
         string $rutaArchivo,
@@ -56,9 +53,11 @@ final class ImportadorRcvSiiService
             throw new RuntimeException('El archivo CSV está vacío o no contiene filas de documentos.');
         }
 
-        $separador = $this->detectarSeparador($lineasCrudas[0]);
-        $headersRaw = str_getcsv($lineasCrudas[0], $separador);
+        $separador    = $this->detectarSeparador($lineasCrudas[0]);
+        $headersRaw   = str_getcsv($lineasCrudas[0], $separador);
         $mapaColumnas = $this->mapearEncabezadosSii($headersRaw);
+
+        $cacheCuentasRut = $this->cargarHistorialCuentasPorRut($empresaId, $tipoOp);
 
         $filas = [];
         $resumen = [
@@ -93,7 +92,8 @@ final class ImportadorRcvSiiService
                 $anioPeriodo,
                 $mesPeriodo,
                 $i + 1,
-                $duplicadosEnArchivo
+                $duplicadosEnArchivo,
+                $cacheCuentasRut
             );
 
             $filas[] = $filaParsed;
@@ -121,37 +121,38 @@ final class ImportadorRcvSiiService
     }
 
     /**
-     * Centraliza en bloque todas las filas marcadas como 'VALIDO' dentro de una
-     * única transacción ACID.
+     * Centraliza en bloque las filas válidas seleccionadas dentro de una única transacción ACID,
+     * respetando cuentas contables personalizadas por fila si el usuario las modificó.
      *
-     * @param int   $empresaId
-     * @param int   $periodoId
-     * @param array $filasPrevisualizadas Resultado['filas'] de previsualizarCsv()
-     * @param array $configCuentas ['cuenta_contraparte_id', 'cuenta_resultado_id', 'cuenta_iva_id', 'cuenta_impuesto_adicional_id', 'prefijo_glosa']
-     * @param int   $usuarioId
-     * @return array{importados: int, omitidos_duplicados: int, omitidos_error: int}
-     * @throws Throwable
+     * @param array<int, array<string, mixed>> $filasPrevisualizadas
+     * @param array<string, mixed>             $configCuentas
+     * @param array<int, int>|null             $indicesSeleccionados Null = importar todas las válidas
+     * @param array<int, int>                  $cuentasPorIndice     Mapa [indiceFila => cuentaResultadoId]
+     * @return array{importados: int, omitidos_duplicados: int, omitidos_error: int, omitidos_desmarcados: int}
      */
     public function importarLoteValidado(
         int $empresaId,
         int $periodoId,
         array $filasPrevisualizadas,
         array $configCuentas,
-        int $usuarioId
+        int $usuarioId,
+        ?array $indicesSeleccionados = null,
+        array $cuentasPorIndice = []
     ): array {
-        $cuentaContraparteId = (int)($configCuentas['cuenta_contraparte_id'] ?? 0);
-        $cuentaResultadoId   = (int)($configCuentas['cuenta_resultado_id'] ?? 0);
-        $cuentaIvaId         = !empty($configCuentas['cuenta_iva_id']) ? (int)$configCuentas['cuenta_iva_id'] : null;
-        $cuentaImpAdicId     = !empty($configCuentas['cuenta_impuesto_adicional_id']) ? (int)$configCuentas['cuenta_impuesto_adicional_id'] : null;
-        $prefijoGlosa        = trim((string)($configCuentas['prefijo_glosa'] ?? 'Centralización RCV SII'));
+        $cuentaContraparteId  = (int)($configCuentas['cuenta_contraparte_id'] ?? 0);
+        $cuentaResultadoDefId = (int)($configCuentas['cuenta_resultado_id'] ?? 0);
+        $cuentaIvaId          = !empty($configCuentas['cuenta_iva_id']) ? (int)$configCuentas['cuenta_iva_id'] : null;
+        $cuentaImpAdicId      = !empty($configCuentas['cuenta_impuesto_adicional_id']) ? (int)$configCuentas['cuenta_impuesto_adicional_id'] : null;
+        $prefijoGlosa         = trim((string)($configCuentas['prefijo_glosa'] ?? 'Centralización RCV SII'));
 
-        if ($cuentaContraparteId <= 0 || $cuentaResultadoId <= 0) {
+        if ($cuentaContraparteId <= 0 || $cuentaResultadoDefId <= 0) {
             throw new RuntimeException('Debe seleccionar las cuentas contables de Contraparte y Resultado para importar el lote.');
         }
 
-        $importados = 0;
-        $duplicados = 0;
-        $errores    = 0;
+        $importados  = 0;
+        $duplicados  = 0;
+        $errores     = 0;
+        $desmarcados = 0;
 
         $transaccionPropia = !$this->pdo->inTransaction();
         if ($transaccionPropia) {
@@ -159,7 +160,7 @@ final class ImportadorRcvSiiService
         }
 
         try {
-            foreach ($filasPrevisualizadas as $fila) {
+            foreach ($filasPrevisualizadas as $idx => $fila) {
                 $estado = (string)($fila['estado_validacion'] ?? 'ERROR');
 
                 if ($estado === 'DUPLICADO') {
@@ -170,6 +171,15 @@ final class ImportadorRcvSiiService
                     $errores++;
                     continue;
                 }
+
+                if ($indicesSeleccionados !== null && !in_array((int)$idx, $indicesSeleccionados, true)) {
+                    $desmarcados++;
+                    continue;
+                }
+
+                $cuentaLineaId = isset($cuentasPorIndice[(int)$idx]) && (int)$cuentasPorIndice[(int)$idx] > 0
+                    ? (int)$cuentasPorIndice[(int)$idx]
+                    : (!empty($fila['cuenta_sugerida_id']) ? (int)$fila['cuenta_sugerida_id'] : $cuentaResultadoDefId);
 
                 $glosa = sprintf(
                     '%s - DTE %d N° %d (%s)',
@@ -195,7 +205,7 @@ final class ImportadorRcvSiiService
                     'monto_impuesto_adicional'     => (string)$fila['monto_impuesto_adicional'],
                     'glosa'                        => mb_substr($glosa, 0, 255),
                     'cuenta_contraparte_id'        => $cuentaContraparteId,
-                    'cuenta_resultado_id'          => $cuentaResultadoId,
+                    'cuenta_resultado_id'          => $cuentaLineaId,
                     'cuenta_iva_id'                => $cuentaIvaId,
                     'cuenta_impuesto_adicional_id' => $cuentaImpAdicId,
                     'usuario_id'                   => $usuarioId,
@@ -206,7 +216,7 @@ final class ImportadorRcvSiiService
             }
 
             if ($importados === 0) {
-                throw new RuntimeException('No había documentos válidos nuevos para importar en el archivo.');
+                throw new RuntimeException('No se seleccionaron documentos válidos nuevos para importar.');
             }
 
             if ($transaccionPropia) {
@@ -214,9 +224,10 @@ final class ImportadorRcvSiiService
             }
 
             return [
-                'importados'          => $importados,
-                'omitidos_duplicados' => $duplicados,
-                'omitidos_error'      => $errores,
+                'importados'           => $importados,
+                'omitidos_duplicados'  => $duplicados,
+                'omitidos_error'       => $errores,
+                'omitidos_desmarcados' => $desmarcados,
             ];
         } catch (Throwable $e) {
             if ($transaccionPropia && $this->pdo->inTransaction()) {
@@ -226,13 +237,6 @@ final class ImportadorRcvSiiService
         }
     }
 
-    /**
-     * Lee el archivo, elimina BOM UTF-8, convierte ISO-8859-1/Windows-1252 a UTF-8
-     * si corresponde, y separa en líneas limpias.
-     *
-     * @param string $rutaArchivo
-     * @return array<int, string>
-     */
     private function leerLineasNormalizadas(string $rutaArchivo): array
     {
         if (!is_file($rutaArchivo) || !is_readable($rutaArchivo)) {
@@ -244,12 +248,10 @@ final class ImportadorRcvSiiService
             throw new RuntimeException('El archivo CSV está vacío.');
         }
 
-        // Quitar BOM UTF-8 si existe
         if (str_starts_with($contenido, "\xEF\xBB\xBF")) {
             $contenido = substr($contenido, 3);
         }
 
-        // Convertir desde Windows-1252 / ISO-8859-1 si no es UTF-8 válido
         if (!mb_check_encoding($contenido, 'UTF-8')) {
             $contenido = mb_convert_encoding($contenido, 'UTF-8', 'Windows-1252');
         }
@@ -266,19 +268,22 @@ final class ImportadorRcvSiiService
     }
 
     /**
-     * Mapea los encabezados estándar del RCV del SII Chile a índices de columna.
+     * Mapea los encabezados estándar y extendidos del RCV del SII Chile.
      *
      * @param array<int, string|null> $headersRaw
-     * @return array<string, int>
+     * @return array<string, mixed>
      */
     private function mapearEncabezadosSii(array $headersRaw): array
     {
-        $mapa = [];
+        $mapa = [
+            'cols_iva_no_recup' => [],
+            'cols_imp_adic'     => [],
+        ];
 
         foreach ($headersRaw as $idx => $col) {
             $norm = $this->normalizarTextoEncabezado((string)$col);
 
-            if ($norm === 'tipo doc' || $norm === 'tipo documento' || $norm === 'tipo dte') {
+            if (in_array($norm, ['tipo doc', 'tipo documento', 'tipo dte'], true)) {
                 $mapa['tipo_doc'] = $idx;
             } elseif ($norm === 'folio') {
                 $mapa['folio'] = $idx;
@@ -296,17 +301,30 @@ final class ImportadorRcvSiiService
                 $mapa['monto_neto'] = $idx;
             } elseif (in_array($norm, ['monto iva recuperable', 'monto iva'], true)) {
                 $mapa['monto_iva'] = $idx;
-            } elseif ($norm === 'monto iva no recuperable') {
-                $mapa['iva_no_recuperable'] = $idx;
-            } elseif (in_array($norm, ['valor otro impuesto', 'monto impuesto adicional', 'otros impuestos'], true)) {
-                $mapa['impuesto_adicional'] = $idx;
+            } elseif (in_array($norm, [
+                'monto iva no recuperable',
+                'iva uso comun',
+                'impto sin derecho a credito',
+                'impuesto sin derecho a credito',
+                'iva no retenido',
+            ], true)) {
+                $mapa['cols_iva_no_recup'][] = $idx;
+            } elseif (in_array($norm, [
+                'valor otro impuesto',
+                'monto impuesto adicional',
+                'otros impuestos',
+                'tabacos puros',
+                'tabacos cigarrillos',
+                'tabacos elaborados',
+            ], true)) {
+                $mapa['cols_imp_adic'][] = $idx;
             } elseif ($norm === 'monto total') {
                 $mapa['monto_total'] = $idx;
             }
         }
 
         $requeridos = ['tipo_doc', 'folio', 'rut', 'fecha_docto', 'monto_total'];
-        $faltantes = array_diff($requeridos, array_keys($mapa));
+        $faltantes  = array_diff($requeridos, array_keys($mapa));
 
         if (!empty($faltantes)) {
             throw new RuntimeException(
@@ -338,7 +356,6 @@ final class ImportadorRcvSiiService
             return true;
         }
 
-        // El SII suele agregar una fila resumen al final con "Total" o sin RUT/Folio
         if ($rut === '' && $folio === '') {
             return true;
         }
@@ -348,8 +365,9 @@ final class ImportadorRcvSiiService
 
     /**
      * @param array<int, string|null> $cols
-     * @param array<string, int>      $mapa
+     * @param array<string, mixed>    $mapa
      * @param array<string, bool>     $duplicadosEnArchivo
+     * @param array<string, int>      $cacheCuentasRut
      * @return array<string, mixed>
      */
     private function parsearFilaDocumento(
@@ -360,21 +378,30 @@ final class ImportadorRcvSiiService
         int $anioPeriodo,
         int $mesPeriodo,
         int $numeroLinea,
-        array &$duplicadosEnArchivo
+        array &$duplicadosEnArchivo,
+        array $cacheCuentasRut
     ): array {
-        $tipoDocRaw   = trim((string)($cols[$mapa['tipo_doc']] ?? ''));
-        $folioRaw     = trim((string)($cols[$mapa['folio']] ?? ''));
-        $rutRaw       = trim((string)($cols[$mapa['rut']] ?? ''));
-        $razonRaw     = isset($mapa['razon_social']) ? trim((string)($cols[$mapa['razon_social']] ?? '')) : '';
-        $fechaRaw     = trim((string)($cols[$mapa['fecha_docto']] ?? ''));
-        $fechaRecRaw  = isset($mapa['fecha_recepcion']) ? trim((string)($cols[$mapa['fecha_recepcion']] ?? '')) : '';
+        $tipoDocRaw  = trim((string)($cols[$mapa['tipo_doc']] ?? ''));
+        $folioRaw    = trim((string)($cols[$mapa['folio']] ?? ''));
+        $rutRaw      = trim((string)($cols[$mapa['rut']] ?? ''));
+        $razonRaw    = isset($mapa['razon_social']) ? trim((string)($cols[$mapa['razon_social']] ?? '')) : '';
+        $fechaRaw    = trim((string)($cols[$mapa['fecha_docto']] ?? ''));
+        $fechaRecRaw = isset($mapa['fecha_recepcion']) ? trim((string)($cols[$mapa['fecha_recepcion']] ?? '')) : '';
 
         $montoExento = $this->parsearMontoSii((string)($cols[$mapa['monto_exento'] ?? -1] ?? '0'));
         $montoNeto   = $this->parsearMontoSii((string)($cols[$mapa['monto_neto'] ?? -1] ?? '0'));
         $montoIva    = $this->parsearMontoSii((string)($cols[$mapa['monto_iva'] ?? -1] ?? '0'));
-        $ivaNoRecup  = $this->parsearMontoSii((string)($cols[$mapa['iva_no_recuperable'] ?? -1] ?? '0'));
-        $impAdic     = $this->parsearMontoSii((string)($cols[$mapa['impuesto_adicional'] ?? -1] ?? '0'));
         $montoTotal  = $this->parsearMontoSii((string)($cols[$mapa['monto_total']] ?? '0'));
+
+        $ivaNoRecup = '0';
+        foreach ($mapa['cols_iva_no_recup'] as $colIdx) {
+            $ivaNoRecup = bcadd($ivaNoRecup, $this->parsearMontoSii((string)($cols[$colIdx] ?? '0')), 0);
+        }
+
+        $impAdic = '0';
+        foreach ($mapa['cols_imp_adic'] as $colIdx) {
+            $impAdic = bcadd($impAdic, $this->parsearMontoSii((string)($cols[$colIdx] ?? '0')), 0);
+        }
 
         $tipoDte = (int)preg_replace('/[^0-9]/', '', $tipoDocRaw);
         $folio   = (int)preg_replace('/[^0-9]/', '', $folioRaw);
@@ -394,6 +421,7 @@ final class ImportadorRcvSiiService
             'iva_no_recuperable'       => $ivaNoRecup,
             'monto_impuesto_adicional' => $impAdic,
             'monto_total'              => $montoTotal,
+            'cuenta_sugerida_id'       => null,
             'estado_validacion'        => 'VALIDO',
             'mensaje_validacion'       => 'Listo para importar',
         ];
@@ -417,6 +445,9 @@ final class ImportadorRcvSiiService
             return $fila;
         }
         $fila['rut_contraparte'] = $rutNormalizado;
+        if (isset($cacheCuentasRut[$rutNormalizado])) {
+            $fila['cuenta_sugerida_id'] = $cacheCuentasRut[$rutNormalizado];
+        }
 
         $fechaIso = $this->normalizarFechaSii($fechaRaw);
         if ($fechaIso === null) {
@@ -433,7 +464,6 @@ final class ImportadorRcvSiiService
             }
         }
 
-        // Validar que el documento pertenezca al período activo
         [$anioDoc, $mesDoc] = explode('-', $fechaIso);
         if ((int)$anioDoc !== $anioPeriodo || (int)$mesDoc !== $mesPeriodo) {
             $fila['estado_validacion']  = 'ERROR';
@@ -441,14 +471,21 @@ final class ImportadorRcvSiiService
             return $fila;
         }
 
-        // Si el CSV solo trae Monto Total (sin columna Neto) en un DTE afecto, desglosar
-        if (!in_array($tipoDte, [34, 41], true) && bccomp($montoNeto, '0', 0) === 0 && bccomp($montoExento, '0', 0) === 0 && bccomp($montoTotal, '0', 0) > 0) {
+        // Normalización de DTE Exentos (34, 41)
+        if (in_array($tipoDte, self::DTE_EXENTOS, true)) {
+            if (bccomp($fila['monto_exento'], '0', 0) === 0 && bccomp($fila['monto_neto'], '0', 0) > 0) {
+                $fila['monto_exento'] = $fila['monto_neto'];
+                $fila['monto_neto']   = '0';
+            } elseif (bccomp($fila['monto_exento'], '0', 0) === 0 && bccomp($fila['monto_total'], '0', 0) > 0) {
+                $fila['monto_exento'] = $fila['monto_total'];
+            }
+        } elseif (bccomp($montoNeto, '0', 0) === 0 && bccomp($montoExento, '0', 0) === 0 && bccomp($montoTotal, '0', 0) > 0) {
             $desglose = CalculadoraImpuestosService::desglosarBruto($montoTotal);
             $fila['monto_neto'] = $desglose['neto'];
             $fila['monto_iva']  = $desglose['iva'];
         }
 
-        // Ajustar diferencia de redondeo de $1 peso si neto + exento + iva + no_recup + imp_adic != total
+        // Verificar cuadratura de componentes vs Monto Total
         $sumaComponentes = bcadd($fila['monto_exento'], $fila['monto_neto'], 0);
         $sumaComponentes = bcadd($sumaComponentes, $fila['monto_iva'], 0);
         $sumaComponentes = bcadd($sumaComponentes, $fila['iva_no_recuperable'], 0);
@@ -458,6 +495,8 @@ final class ImportadorRcvSiiService
         if (bccomp($diff, '0', 0) !== 0) {
             if (abs((int)$diff) <= 5 && bccomp($fila['monto_neto'], '0', 0) > 0) {
                 $fila['monto_neto'] = bcadd($fila['monto_neto'], $diff, 0);
+            } elseif (abs((int)$diff) <= 5 && bccomp($fila['monto_exento'], '0', 0) > 0) {
+                $fila['monto_exento'] = bcadd($fila['monto_exento'], $diff, 0);
             } else {
                 $fila['estado_validacion']  = 'ERROR';
                 $fila['mensaje_validacion'] = "Descuadre entre componentes (\${$sumaComponentes}) y Total (\${$fila['monto_total']}).";
@@ -471,7 +510,6 @@ final class ImportadorRcvSiiService
             return $fila;
         }
 
-        // Verificar duplicado dentro del mismo CSV
         $llave = "{$tipoOperacion}|{$tipoDte}|{$rutNormalizado}|{$folio}";
         if (isset($duplicadosEnArchivo[$llave])) {
             $fila['estado_validacion']  = 'DUPLICADO';
@@ -480,14 +518,53 @@ final class ImportadorRcvSiiService
         }
         $duplicadosEnArchivo[$llave] = true;
 
-        // Verificar duplicado en base de datos
         if ($this->existeEnBaseDatos($empresaId, $tipoOperacion, $tipoDte, $rutNormalizado, $folio)) {
             $fila['estado_validacion']  = 'DUPLICADO';
-            $fila['mensaje_validacion'] = 'Ya registrado en el RCV de la empresa.';
+            $fila['mensaje_validacion'] = 'Ya registrado (vigente) en el RCV de la empresa.';
             return $fila;
         }
 
         return $fila;
+    }
+
+    /**
+     * Obtiene la última cuenta de resultado/activo imputada históricamente a cada RUT
+     * para sugerir clasificación contable automática al importar CSV del SII.
+     *
+     * @return array<string, int>
+     */
+    private function cargarHistorialCuentasPorRut(int $empresaId, string $tipoOperacion): array
+    {
+        $tiposCuenta = $tipoOperacion === 'VENTA'
+            ? "('INGRESO')"
+            : "('COSTO', 'GASTO', 'ACTIVO')";
+
+        $sql = "SELECT lcv.rut_contraparte, da.cuenta_id
+                FROM libro_compras_ventas lcv
+                INNER JOIN detalle_asientos da ON da.asiento_id = lcv.asiento_id
+                INNER JOIN plan_cuentas pc ON pc.id = da.cuenta_id
+                WHERE lcv.empresa_id = :empresa_id
+                  AND lcv.tipo_operacion = :tipo_operacion
+                  AND lcv.estado = 'VIGENTE'
+                  AND pc.tipo IN {$tiposCuenta}
+                  AND pc.es_imputable = 1
+                ORDER BY lcv.id DESC";
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([
+            ':empresa_id'     => $empresaId,
+            ':tipo_operacion' => $tipoOperacion,
+        ]);
+
+        $mapa = [];
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $rut = (string)$row['rut_contraparte'];
+            if (!isset($mapa[$rut])) {
+                $mapa[$rut] = (int)$row['cuenta_id'];
+            }
+        }
+
+        return $mapa;
     }
 
     private function parsearMontoSii(string $raw): string
@@ -496,7 +573,6 @@ final class ImportadorRcvSiiService
         if ($limpio === '' || $limpio === '-') {
             return '0';
         }
-        // El SII exporta enteros con puntos de miles o sin separador; quitar puntos y espacios
         $limpio = str_replace(['$', ' ', '.'], '', $limpio);
         $limpio = str_replace(',', '.', $limpio);
 
@@ -504,7 +580,6 @@ final class ImportadorRcvSiiService
             return '0';
         }
 
-        // En Notas de Crédito algunos exportadores ponen signo negativo; el sistema almacena positivo
         if (bccomp($limpio, '0', 0) < 0) {
             $limpio = ltrim($limpio, '-');
         }
@@ -519,7 +594,6 @@ final class ImportadorRcvSiiService
             return null;
         }
 
-        // Formato DD/MM/YYYY o DD-MM-YYYY
         if (preg_match('/^(\d{2})[\/\-](\d{2})[\/\-](\d{4})$/', $f, $m)) {
             $dia  = (int)$m[1];
             $mes  = (int)$m[2];
@@ -527,7 +601,6 @@ final class ImportadorRcvSiiService
             return checkdate($mes, $dia, $anio) ? sprintf('%04d-%02d-%02d', $anio, $mes, $dia) : null;
         }
 
-        // Formato YYYY-MM-DD
         if (preg_match('/^(\d{4})[\/\-](\d{2})[\/\-](\d{2})$/', $f, $m)) {
             $anio = (int)$m[1];
             $mes  = (int)$m[2];
@@ -585,6 +658,7 @@ final class ImportadorRcvSiiService
                 AND tipo_documento_sii = :tipo_documento_sii
                 AND rut_contraparte = :rut_contraparte
                 AND folio = :folio
+                AND estado = 'VIGENTE'
             LIMIT 1
         ");
         $stmt->execute([
