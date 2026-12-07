@@ -701,6 +701,115 @@ final class ExportadorReportesService
         ];
     }
 
+
+    /**
+     * Genera la exportación de la Declaración Jurada Anual 1879 (Honorarios SII Chile).
+     */
+    public function exportarDj1879(array $empresa, array $periodo, int $anioComercial, string $formato = 'xls'): array
+    {
+        require_once __DIR__ . '/../Contabilidad/AsientoService.php';
+        require_once __DIR__ . '/../Tributario/LibroHonorariosService.php';
+
+        $empresaId = (int)$empresa['id'];
+        $honSvc    = new LibroHonorariosService($this->pdo, new AsientoService($this->pdo));
+        $dj        = $honSvc->obtenerConsolidadoDj1879($empresaId, $anioComercial);
+
+        $slugEmpresa = $this->slugArchivo((string)$empresa['rut']);
+        $at          = $dj['anio_tributario'];
+        $tot         = $dj['totales'];
+
+        if (strtolower($formato) === 'csv') {
+            $rowsCsv = [
+                ["DECLARACION JURADA ANUAL 1879 - SII CHILE (AT {$at} / AC {$anioComercial})"],
+                ['Razon Social Agente Retenedor', (string)$empresa['razon_social'], 'RUT', (string)$empresa['rut']],
+                ['Prestadores Informados', (string)$tot['cantidad_prestadores'], 'Total BHE', (string)$tot['cantidad_boletas']],
+                [],
+                [
+                    'RUT Prestador',
+                    'Nombre o Razon Social',
+                    'Cant. BHE',
+                    'Honorario Bruto Historico (CLP)',
+                    'Honorario Bruto Actualizado (CLP)',
+                    'Retencion 15.25% Historica (CLP)',
+                    'Retencion 15.25% Actualizada (CLP)',
+                    'Monto Liquido Pagado (CLP)',
+                ],
+            ];
+
+            foreach ($dj['prestadores'] as $p) {
+                $rowsCsv[] = [
+                    (string)$p['rut_profesional'],
+                    (string)$p['razon_social'],
+                    (string)$p['cantidad_boletas'],
+                    (string)$p['bruto_historico'],
+                    (string)$p['bruto_actualizado'],
+                    (string)$p['retencion_historica'],
+                    (string)$p['retencion_actualizada'],
+                    (string)$p['liquido_pagado'],
+                ];
+            }
+
+            $rowsCsv[] = [
+                'TOTALES DJ 1879',
+                '',
+                (string)$tot['cantidad_boletas'],
+                (string)$tot['bruto_historico'],
+                (string)$tot['bruto_actualizado'],
+                (string)$tot['retencion_historica'],
+                (string)$tot['retencion_actualizada'],
+                (string)$tot['liquido_pagado'],
+            ];
+
+            return [
+                'filename' => "DJ_1879_AT{$at}_{$slugEmpresa}.csv",
+                'mime'     => 'text/csv; charset=UTF-8',
+                'content'  => $this->construirCsvUtf8Bom($rowsCsv),
+            ];
+        }
+
+        $filasXlsx = $this->encabezadoFilasXlsx("Declaración Jurada Anual 1879 - SII Chile (AT {$at} / AC {$anioComercial})", $empresa, $periodo);
+        $filasXlsx[] = ['style' => 'header', 'cells' => [
+            'RUT Prestador',
+            'Nombre o Razón Social',
+            'Cant. BHE',
+            'Bruto Histórico',
+            'Bruto Actualizado',
+            'Retención Histórica',
+            'Retención Actualizada',
+            'Líquido Pagado',
+        ]];
+
+        foreach ($dj['prestadores'] as $p) {
+            $filasXlsx[] = ['style' => 'normal', 'cells' => [
+                (string)$p['rut_profesional'],
+                (string)$p['razon_social'],
+                (int)$p['cantidad_boletas'],
+                (int)$p['bruto_historico'],
+                (int)$p['bruto_actualizado'],
+                (int)$p['retencion_historica'],
+                (int)$p['retencion_actualizada'],
+                (int)$p['liquido_pagado'],
+            ]];
+        }
+
+        $filasXlsx[] = ['style' => 'total', 'cells' => [
+            'TOTALES DJ 1879',
+            (int)$tot['cantidad_prestadores'] . ' prestador(es)',
+            (int)$tot['cantidad_boletas'],
+            (int)$tot['bruto_historico'],
+            (int)$tot['bruto_actualizado'],
+            (int)$tot['retencion_historica'],
+            (int)$tot['retencion_actualizada'],
+            (int)$tot['liquido_pagado'],
+        ]];
+
+        return [
+            'filename' => "DJ_1879_AT{$at}_{$slugEmpresa}.xlsx",
+            'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'content'  => $this->construirXlsxNativo("DJ 1879 AT {$at}", $filasXlsx, [16, 36, 12, 18, 18, 18, 18, 18]),
+        ];
+    }
+
     private function indiceAColumnaExcel(int $indice): string
     {
         $letra = '';

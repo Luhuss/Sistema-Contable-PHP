@@ -64,8 +64,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 $resultado['boleta_id'],
                 $resultado['asiento_id']
             );
-            header('Location: libro_honorarios.php');
-            exit;
+            redirigir('libro_honorarios.php');
         }
 
         if ($accion === 'anular_bhe') {
@@ -79,13 +78,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             $anulacionHonorariosSrv->anularBoleta($empresaId, $boletaId, $usuarioId, $motivo);
             $_SESSION['flash_exito'] = "Boleta de Honorarios #{$boletaId} anulada mediante contra-asiento contable.";
 
-            header('Location: libro_honorarios.php');
-            exit;
+            redirigir('libro_honorarios.php');
         }
     } catch (Throwable $e) {
         $_SESSION['flash_error'] = $e->getMessage();
-        header('Location: libro_honorarios.php');
-        exit;
+        redirigir('libro_honorarios.php');
     }
 }
 
@@ -330,8 +327,87 @@ if ($periodoActivo !== null) {
             </div>
         <?php endif; ?>
     </div>
-<?php endif; ?>
+    <!-- Consolidado Anual Declaración Jurada 1879 (SII) -->
+    <?php
+    $anioDj = isset($_GET['anio_dj']) && (int)$_GET['anio_dj'] >= 2000
+        ? (int)$_GET['anio_dj']
+        : (int)$periodoActivo['anio'];
+    $dj1879 = $honorariosService->obtenerConsolidadoDj1879($empresaId, $anioDj);
+    $totDj  = $dj1879['totales'];
+    ?>
+    <div class="card" style="margin-top: 20px; border-left: 4px solid #0f172a;">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
+            <div>
+                <h2 class="card-titulo" style="margin-bottom: 4px;">
+                    Declaración Jurada Anual 1879 (SII) &mdash; Año Comercial <?= (int)$dj1879['anio_comercial'] ?> (AT <?= (int)$dj1879['anio_tributario'] ?>)
+                </h2>
+                <p style="font-size: 13px; color: var(--text-muted); margin: 0;">
+                    Consolidación anual por RUT de prestador (Art. 42 N° 2 LIR): <strong><?= (int)$totDj['cantidad_prestadores'] ?></strong> prestador(es) &bull;
+                    <strong><?= (int)$totDj['cantidad_boletas'] ?></strong> BHE vigentes &bull;
+                    Retención acumulada: <strong style="color: #1d4ed8;"><?= e(formatoClp($totDj['retencion_actualizada'])) ?></strong>
+                </p>
+            </div>
+            <div class="no-print" style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <form method="GET" action="libro_honorarios.php" style="display: flex; gap: 6px; align-items: center;">
+                    <label for="anio_dj" style="font-size: 12px; color: var(--text-muted); margin: 0;">Año Comercial:</label>
+                    <select id="anio_dj" name="anio_dj" onchange="this.form.submit()" style="padding: 5px 8px; border: 1px solid var(--border-color); border-radius: 6px; font-size: 13px;">
+                        <?php for ($y = (int)$periodoActivo['anio'] + 1; $y >= (int)$periodoActivo['anio'] - 3; $y--): ?>
+                            <option value="<?= $y ?>" <?= $y === $anioDj ? 'selected' : '' ?>><?= $y ?> (AT <?= $y + 1 ?>)</option>
+                        <?php endfor; ?>
+                    </select>
+                </form>
+                <a href="exportar_reporte.php?reporte=dj_1879&anio=<?= $anioDj ?>&formato=xls" class="btn btn-primario btn-sm">Exportar DJ 1879 Excel (.xlsx)</a>
+                <a href="exportar_reporte.php?reporte=dj_1879&anio=<?= $anioDj ?>&formato=csv" class="btn btn-secundario btn-sm">Exportar CSV SII</a>
+            </div>
+        </div>
 
+        <?php if (empty($dj1879['prestadores'])): ?>
+            <p style="color: var(--text-muted); margin: 0;">No existen boletas de honorarios vigentes registradas en el año comercial <?= $anioDj ?>.</p>
+        <?php else: ?>
+            <div class="tabla-responsive">
+                <table class="tabla-contable">
+                    <thead>
+                        <tr>
+                            <th>RUT Prestador</th>
+                            <th>Nombre o Razón Social</th>
+                            <th style="text-align: center;">Cant. BHE</th>
+                            <th class="num">Bruto Histórico</th>
+                            <th class="num">Bruto Actualizado</th>
+                            <th class="num">Ret. 15,25% Histórica</th>
+                            <th class="num">Ret. 15,25% Actualizada</th>
+                            <th class="num">Líquido Pagado</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($dj1879['prestadores'] as $p): ?>
+                            <tr>
+                                <td><strong><?= e((string)$p['rut_profesional']) ?></strong></td>
+                                <td><?= e((string)$p['razon_social']) ?></td>
+                                <td style="text-align: center;"><?= (int)$p['cantidad_boletas'] ?></td>
+                                <td class="num"><?= e(formatoClp((string)$p['bruto_historico'])) ?></td>
+                                <td class="num"><?= e(formatoClp((string)$p['bruto_actualizado'])) ?></td>
+                                <td class="num"><?= e(formatoClp((string)$p['retencion_historica'])) ?></td>
+                                <td class="num"><strong style="color: #1d4ed8;"><?= e(formatoClp((string)$p['retencion_actualizada'])) ?></strong></td>
+                                <td class="num"><?= e(formatoClp((string)$p['liquido_pagado'])) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                    <tfoot>
+                        <tr class="fila-total">
+                            <td colspan="2">TOTALES DECLARACIÓN JURADA 1879 (AT <?= (int)$dj1879['anio_tributario'] ?>)</td>
+                            <td style="text-align: center;"><?= (int)$totDj['cantidad_boletas'] ?></td>
+                            <td class="num"><?= e(formatoClp((string)$totDj['bruto_historico'])) ?></td>
+                            <td class="num"><?= e(formatoClp((string)$totDj['bruto_actualizado'])) ?></td>
+                            <td class="num"><?= e(formatoClp((string)$totDj['retencion_historica'])) ?></td>
+                            <td class="num"><?= e(formatoClp((string)$totDj['retencion_actualizada'])) ?></td>
+                            <td class="num"><?= e(formatoClp((string)$totDj['liquido_pagado'])) ?></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        <?php endif; ?>
+    </div>
+<?php endif; ?>
 <script>
 function formatearClpJs(valor) {
     return '$' + Math.round(valor).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');

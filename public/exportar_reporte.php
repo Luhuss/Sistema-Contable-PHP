@@ -31,6 +31,7 @@ try {
         'estado_resultados'  => $exportadorService->exportarEstadoResultados($empresaActiva, $periodoActivo, $formato),
         'libro_diario'       => $exportadorService->exportarLibroDiario($empresaActiva, $periodoActivo, $formato),
         'borrador_f29'       => $exportadorService->exportarBorradorF29($empresaActiva, $periodoActivo, $formato),
+        'dj_1879'            => $exportadorService->exportarDj1879($empresaActiva, $periodoActivo, isset($_GET['anio']) && (int)$_GET['anio'] > 2000 ? (int)$_GET['anio'] : (int)$periodoActivo['anio'], $formato),
         'libro_mayor'        => $exportadorService->exportarLibroMayor(
             $empresaActiva,
             $periodoActivo,

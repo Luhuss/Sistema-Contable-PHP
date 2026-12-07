@@ -1,41 +1,32 @@
 <?php
 
+declare(strict_types=1);
+
 require_once __DIR__ . '/CalculadoraHonorariosService.php';
 
-class LibroHonorariosService {
-
+class LibroHonorariosService
+{
     private PDO $pdo;
     private AsientoService $asientoService;
 
-    public function __construct(PDO $pdo, AsientoService $asientoService) {
+    public function __construct(PDO $pdo, AsientoService $asientoService)
+    {
         $this->pdo = $pdo;
         $this->asientoService = $asientoService;
     }
 
     /**
-    *Registra una Boleta de Honorarios Electrónica (BHE), despacha su asiento contable 
-    *inmutable y registra la auditoría correspondiente dentro de un bloque ACID.
-    * 
-    *@param int $empresaId ID de la empresa (Multi-tenancy)
-    *@param int $periodoId ID del período fiscal activo 
-    *@param array $datos {
-    *   @var int | string $numero_boleta Folio o número de la BHE
-    *   @var string $rut_profesional RUT del prestador (ej: "12345678-9")
-    *   @var string $razon_social Nombre o Razón Social del profesional
-    *   @var string $fecha_emision Fecha de la BHE (YYYY-MM-DD)
-    *   @var string $modo_calculo 'BRUTO' o 'LIQUIDO'
-    *   @var string $monto_ingresado Monto inicial a procesar
-    *   @var string $glosa Concepto o descripción del servicio
-    *   @var int $cuenta_gasto_id ID cuenta contable DEBE (Gasto Honorarios)
-    *   @var int $cuenta_retencion_id ID cuenta contable HABER (Pasivo F29 15.25%)
-    *   @var int $cuenta_por_pagar_id ID cuenta contable HABER (Pasivo Prestador)
-    *   @var int $usuario_id ID del usuario que registra
-    * }
-    *@return array ['boleta_id' => int, 'asiento_id' => int, 'desglose' => array]
-    *@throws Exception Si falla alguna validación, existe duplicidad o error en la transacción.
-    */
-    public function registrarBoleta(int $empresaId, int $periodoId, array $datos): array {
-        // 1. Sanitización y validación previa de la entrada
+     * Registra una Boleta de Honorarios Electrónica (BHE), despacha su asiento contable
+     * inmutable y registra la auditoría correspondiente dentro de un bloque ACID.
+     *
+     * @param int   $empresaId ID de la empresa (Multi-tenancy)
+     * @param int   $periodoId ID del período fiscal activo
+     * @param array $datos
+     * @return array{boleta_id: int, asiento_id: int, desglose: array<string, string>}
+     * @throws Exception
+     */
+    public function registrarBoleta(int $empresaId, int $periodoId, array $datos): array
+    {
         $this->validarEntrada($datos);
 
         $rutProfesional = $this->sanitizarYValidarRut((string)$datos['rut_profesional']);
@@ -43,12 +34,10 @@ class LibroHonorariosService {
         $modoCalculo    = strtoupper(trim((string)$datos['modo_calculo']));
         $montoIngresado = trim((string)$datos['monto_ingresado']);
 
-        // 2. Validación de Unicidad Documental (Fail-Fast antes de iniciar transacción)
         if ($this->existeBoletaDuplicada($empresaId, $rutProfesional, $numeroBoleta)) {
-            throw new Exception("La Boleta de Honorarios N° {$numeroBoleta} para el RUT {$rutProfesional} ya existe en esta empresa.");
+            throw new Exception("La Boleta de Honorarios N° {$numeroBoleta} para el RUT {$rutProfesional} ya existe vigente en esta empresa.");
         }
 
-        // 3. Invocación al servicio estático de cálculo tributario (Chile 2026 - Tasa 15.25%)
         if ($modoCalculo === 'BRUTO') {
             $desglose = CalculadoraHonorariosService::calcularDesdeBruto($montoIngresado);
         } elseif ($modoCalculo === 'LIQUIDO') {
@@ -57,16 +46,13 @@ class LibroHonorariosService {
             throw new Exception("El modo de cálculo debe ser 'BRUTO' o 'LIQUIDO'.");
         }
 
-        // Formatear enteros a strings con 4 decimales ('0.0000') para BBDD y AsientoService
-        $brutoDecim      = bcadd($desglose['bruto'], '0', 4);
-        $retencionDecim  = bcadd($desglose['retencion'], '0', 4);
-        $liquidoDecim    = bcadd($desglose['liquido'], '0', 4);
+        $brutoDecim     = bcadd($desglose['bruto'], '0', 4);
+        $retencionDecim = bcadd($desglose['retencion'], '0', 4);
+        $liquidoDecim   = bcadd($desglose['liquido'], '0', 4);
 
-        // 4 Bloque Transaccional ACID Global
         $this->pdo->beginTransaction();
 
         try {
-            // A. Insertar registro tributario en `libro_honorarios`
             $sqlBoleta = "INSERT INTO libro_honorarios (
                             empresa_id, periodo_id, numero_boleta, rut_profesional, razon_social,
                             fecha_emision, monto_bruto, monto_retencion, monto_liquido,
@@ -78,45 +64,40 @@ class LibroHonorariosService {
                         )";
             $stmtBoleta = $this->pdo->prepare($sqlBoleta);
             $stmtBoleta->execute([
-                ':empresa_id'       => $empresaId,
-                ':periodo_id'       => $periodoId,
-                ':numero_boleta'    => $numeroBoleta,
-                ':rut_profesional'  => $rutProfesional,
-                ':razon_social'     => trim((string)$datos['razon_social']),
-                ':fecha_emision'    => $datos['fecha_emision'],
-                ':monto_bruto'      => $brutoDecim,
-                ':monto_retencion'  => $retencionDecim,
-                ':monto_liquido'    => $liquidoDecim,
-                ':modo_calculo'     => $modoCalculo,
-                ':glosa'            => trim((string)$datos['glosa']),
-                ':creado_por'       => (int)$datos['usuario_id']
+                ':empresa_id'      => $empresaId,
+                ':periodo_id'      => $periodoId,
+                ':numero_boleta'   => $numeroBoleta,
+                ':rut_profesional' => $rutProfesional,
+                ':razon_social'    => trim((string)$datos['razon_social']),
+                ':fecha_emision'   => $datos['fecha_emision'],
+                ':monto_bruto'     => $brutoDecim,
+                ':monto_retencion' => $retencionDecim,
+                ':monto_liquido'   => $liquidoDecim,
+                ':modo_calculo'    => $modoCalculo,
+                ':glosa'           => trim((string)$datos['glosa']),
+                ':creado_por'      => (int)$datos['usuario_id'],
             ]);
 
             $boletaId = (int)$this->pdo->lastInsertId();
 
-            // B. Construir matriz contable unidireccional (DEBE / HABER estricto)
             $lineasAsiento = [
-                // Línea 1 (DEBE): Gasto por Honorarios -> Monto Bruto
                 [
                     'cuenta_id' => (int)$datos['cuenta_gasto_id'],
                     'debe'      => $brutoDecim,
-                    'haber'     => '0.0000'
+                    'haber'     => '0.0000',
                 ],
-                // Línea 2 (HABER): Retención Honorarios F29 -> Monto Retención (15.25%)
                 [
                     'cuenta_id' => (int)$datos['cuenta_retencion_id'],
                     'debe'      => '0.0000',
-                    'haber'     => $retencionDecim
+                    'haber'     => $retencionDecim,
                 ],
-                // Línea 3 (HABER): Honorarios por Pagar -> Monto Líquido
                 [
                     'cuenta_id' => (int)$datos['cuenta_por_pagar_id'],
                     'debe'      => '0.0000',
-                    'haber'     => $liquidoDecim
-                ]
+                    'haber'     => $liquidoDecim,
+                ],
             ];
 
-            // C. Despachar a AsientoService respetando los 5 parámetros posicionales
             $glosaAsiento = "BHE N° {$numeroBoleta} - " . trim((string)$datos['razon_social']);
 
             $asientoId = $this->asientoService->registrarAsiento(
@@ -127,40 +108,37 @@ class LibroHonorariosService {
                 $lineasAsiento
             );
 
-            // D. Vincular `asiento_id` generado a la BHE
-            $sqlUpdate = "UPDATE libro_honorarios SET asiento_id = :asiento_id WHERE id = :id";
-            $stmtUpdate = $this->pdo->prepare($sqlUpdate);
+            $stmtUpdate = $this->pdo->prepare("UPDATE libro_honorarios SET asiento_id = :asiento_id WHERE id = :id");
             $stmtUpdate->execute([
                 ':asiento_id' => $asientoId,
-                ':id'         => $boletaId
+                ':id'         => $boletaId,
             ]);
 
-            // E. Registrar log de auditoria inalterable
-            $sqlAuditoria = "INSERT INTO bitacora_auditoria (
-                                empresa_id, accion, tabla_afectada, registro_id, detalles, ip_origen
-                            ) VALUES (
-                                :empresa_id, 'INSERT', 'libro_honorarios', :registro_id, :detalles, :ip
-                            )";
-            $stmtAuditoria = $this->pdo->prepare($sqlAuditoria);
+            $stmtAuditoria = $this->pdo->prepare("
+                INSERT INTO bitacora_auditoria (
+                    empresa_id, accion, tabla_afectada, registro_id, detalles, ip_origen
+                ) VALUES (
+                    :empresa_id, 'INSERT', 'libro_honorarios', :registro_id, :detalles, :ip
+                )
+            ");
             $stmtAuditoria->execute([
-                ':empresa_id'   => $empresaId,
-                ':registro_id'  => $boletaId,
-                ':detalles'     => json_encode([
-                    'numero_boleta'     => $numeroBoleta,
-                    'rut_profesional'   => $rutProfesional,
-                    'monto_bruto'       => $desglose['bruto'],
-                    'asiento_id'        => $asientoId
-                ]),
-                ':ip'           => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'
+                ':empresa_id'  => $empresaId,
+                ':registro_id' => $boletaId,
+                ':detalles'    => json_encode([
+                    'numero_boleta'   => $numeroBoleta,
+                    'rut_profesional' => $rutProfesional,
+                    'monto_bruto'     => $desglose['bruto'],
+                    'asiento_id'      => $asientoId,
+                ], JSON_UNESCAPED_UNICODE),
+                ':ip'          => $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1',
             ]);
-            
-            // Commit atómico final 
+
             $this->pdo->commit();
 
             return [
-                'boleta_id'     => $boletaId,
-                'asiento_id'    => $asientoId,
-                'desglose'      => $desglose    
+                'boleta_id'  => $boletaId,
+                'asiento_id' => $asientoId,
+                'desglose'   => $desglose,
             ];
         } catch (Throwable $e) {
             if ($this->pdo->inTransaction()) {
@@ -171,28 +149,171 @@ class LibroHonorariosService {
     }
 
     /**
-    *Verifica la existencia previa de la BHE en MySQL para evitar violación de unicidad.
-    */
-    private function existeBoletaDuplicada(int $empresaId, string $rut, int $numero): bool {
-        $sql = "SELECT COUNT(*) FROM libro_honorarios 
-                WHERE empresa_id = :empresa_id AND rut_profesional = :rut AND numero_boleta = :numero";
+     * Genera el consolidado anual de la Declaración Jurada 1879 (SII Chile)
+     * agrupado por RUT de prestador de servicios profesionales (Art. 42 N° 2 LIR).
+     *
+     * @param int                $empresaId
+     * @param int                $anioComercial      Año comercial de emisión/pago (ej: 2026)
+     * @param array<int, string> $factoresIpcMensual Mapa opcional [mes (1..12) => factor_correccion] (default '1.000')
+     * @return array{
+     *     anio_comercial: int,
+     *     anio_tributario: int,
+     *     prestadores: array<int, array<string, mixed>>,
+     *     totales: array{
+     *         cantidad_prestadores: int,
+     *         cantidad_boletas: int,
+     *         bruto_historico: string,
+     *         bruto_actualizado: string,
+     *         retencion_historica: string,
+     *         retencion_actualizada: string,
+     *         liquido_pagado: string
+     *     }
+     * }
+     */
+    public function obtenerConsolidadoDj1879(
+        int $empresaId,
+        int $anioComercial,
+        array $factoresIpcMensual = []
+    ): array {
+        if ($empresaId <= 0 || $anioComercial < 2000 || $anioComercial > 2100) {
+            throw new InvalidArgumentException('Parámetros de empresa o año comercial inválidos para DJ 1879.');
+        }
+
+        $sql = "SELECT rut_profesional,
+                       MAX(razon_social) AS razon_social,
+                       MONTH(fecha_emision) AS mes,
+                       COUNT(*) AS cantidad_boletas,
+                       COALESCE(SUM(monto_bruto), 0) AS sum_bruto,
+                       COALESCE(SUM(monto_retencion), 0) AS sum_retencion,
+                       COALESCE(SUM(monto_liquido), 0) AS sum_liquido
+                FROM libro_honorarios
+                WHERE empresa_id = :empresa_id
+                  AND estado = 'VIGENTE'
+                  AND YEAR(fecha_emision) = :anio
+                GROUP BY rut_profesional, MONTH(fecha_emision)
+                ORDER BY rut_profesional ASC, mes ASC";
+
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([
+            ':empresa_id' => $empresaId,
+            ':anio'       => $anioComercial,
+        ]);
+
+        $prestadoresMap = [];
+
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $rut = (string)$row['rut_profesional'];
+            $mes = (int)$row['mes'];
+
+            $factorRaw = $factoresIpcMensual[$mes] ?? '1.000';
+            $factor    = (is_numeric($factorRaw) && bccomp((string)$factorRaw, '0', 4) > 0)
+                ? bcadd((string)$factorRaw, '0', 4)
+                : '1.0000';
+
+            $brutoHistDec = bcadd((string)$row['sum_bruto'], '0', 4);
+            $retHistDec   = bcadd((string)$row['sum_retencion'], '0', 4);
+            $liqDec       = bcadd((string)$row['sum_liquido'], '0', 4);
+
+            $brutoActDec = bcmul($brutoHistDec, $factor, 4);
+            $retActDec   = bcmul($retHistDec, $factor, 4);
+
+            if (!isset($prestadoresMap[$rut])) {
+                $prestadoresMap[$rut] = [
+                    'rut_profesional'       => $rut,
+                    'razon_social'          => (string)$row['razon_social'],
+                    'cantidad_boletas'      => 0,
+                    'bruto_historico_dec'   => '0.0000',
+                    'bruto_actualizado_dec' => '0.0000',
+                    'retencion_hist_dec'    => '0.0000',
+                    'retencion_act_dec'     => '0.0000',
+                    'liquido_pagado_dec'    => '0.0000',
+                    'meses_activos'         => [],
+                ];
+            }
+
+            $prestadoresMap[$rut]['razon_social']          = (string)$row['razon_social'];
+            $prestadoresMap[$rut]['cantidad_boletas']     += (int)$row['cantidad_boletas'];
+            $prestadoresMap[$rut]['bruto_historico_dec']   = bcadd($prestadoresMap[$rut]['bruto_historico_dec'], $brutoHistDec, 4);
+            $prestadoresMap[$rut]['bruto_actualizado_dec'] = bcadd($prestadoresMap[$rut]['bruto_actualizado_dec'], $brutoActDec, 4);
+            $prestadoresMap[$rut]['retencion_hist_dec']    = bcadd($prestadoresMap[$rut]['retencion_hist_dec'], $retHistDec, 4);
+            $prestadoresMap[$rut]['retencion_act_dec']     = bcadd($prestadoresMap[$rut]['retencion_act_dec'], $retActDec, 4);
+            $prestadoresMap[$rut]['liquido_pagado_dec']    = bcadd($prestadoresMap[$rut]['liquido_pagado_dec'], $liqDec, 4);
+            $prestadoresMap[$rut]['meses_activos'][]       = $mes;
+        }
+
+        $prestadores = [];
+        $totBoletas  = 0;
+        $totBrutoH   = '0';
+        $totBrutoA   = '0';
+        $totRetH     = '0';
+        $totRetA     = '0';
+        $totLiquido  = '0';
+
+        foreach ($prestadoresMap as $p) {
+            $brutoH = $this->bcround($p['bruto_historico_dec'], 0);
+            $brutoA = $this->bcround($p['bruto_actualizado_dec'], 0);
+            $retH   = $this->bcround($p['retencion_hist_dec'], 0);
+            $retA   = $this->bcround($p['retencion_act_dec'], 0);
+            $liq    = $this->bcround($p['liquido_pagado_dec'], 0);
+
+            $totBoletas += $p['cantidad_boletas'];
+            $totBrutoH   = bcadd($totBrutoH, $brutoH, 0);
+            $totBrutoA   = bcadd($totBrutoA, $brutoA, 0);
+            $totRetH     = bcadd($totRetH, $retH, 0);
+            $totRetA     = bcadd($totRetA, $retA, 0);
+            $totLiquido  = bcadd($totLiquido, $liq, 0);
+
+            $prestadores[] = [
+                'rut_profesional'       => $p['rut_profesional'],
+                'razon_social'          => $p['razon_social'],
+                'cantidad_boletas'      => $p['cantidad_boletas'],
+                'bruto_historico'       => $brutoH,
+                'bruto_actualizado'     => $brutoA,
+                'retencion_historica'   => $retH,
+                'retencion_actualizada' => $retA,
+                'liquido_pagado'        => $liq,
+                'meses_activos'         => array_values(array_unique($p['meses_activos'])),
+            ];
+        }
+
+        return [
+            'anio_comercial'  => $anioComercial,
+            'anio_tributario' => $anioComercial + 1,
+            'prestadores'     => $prestadores,
+            'totales'         => [
+                'cantidad_prestadores'  => count($prestadores),
+                'cantidad_boletas'      => $totBoletas,
+                'bruto_historico'       => $totBrutoH,
+                'bruto_actualizado'     => $totBrutoA,
+                'retencion_historica'   => $totRetH,
+                'retencion_actualizada' => $totRetA,
+                'liquido_pagado'        => $totLiquido,
+            ],
+        ];
+    }
+
+    private function existeBoletaDuplicada(int $empresaId, string $rut, int $numero): bool
+    {
+        $sql = "SELECT COUNT(*) FROM libro_honorarios
+                WHERE empresa_id = :empresa_id
+                  AND rut_profesional = :rut
+                  AND numero_boleta = :numero
+                  AND estado = 'VIGENTE'";
         $stmt = $this->pdo->prepare($sql);
         $stmt->execute([
             ':empresa_id' => $empresaId,
             ':rut'        => $rut,
-            ':numero'     => $numero
+            ':numero'     => $numero,
         ]);
         return ((int)$stmt->fetchColumn()) > 0;
     }
 
-    /**
-    *Valida que todos los parámetros obligatorios estén presentes en la petición.
-    */
-    private function validarEntrada(array $datos): void {
+    private function validarEntrada(array $datos): void
+    {
         $requeridos = [
             'numero_boleta', 'rut_profesional', 'razon_social', 'fecha_emision',
             'modo_calculo', 'monto_ingresado', 'glosa',
-            'cuenta_gasto_id', 'cuenta_retencion_id', 'cuenta_por_pagar_id', 'usuario_id'
+            'cuenta_gasto_id', 'cuenta_retencion_id', 'cuenta_por_pagar_id', 'usuario_id',
         ];
 
         foreach ($requeridos as $campo) {
@@ -202,12 +323,8 @@ class LibroHonorariosService {
         }
     }
 
-    /**
-    *Valida el algoritmo del dígito verificador del RUT chileno (Módulo 11).
-    *Garantiza que el cuerpo sea 100% numérico y sin caracteres intermedios.
-    */
-    private function sanitizarYValidarRut(string $rut): string {
-        // 1. Limpiar puntos y guion, dejando solo dígitos y K/k
+    private function sanitizarYValidarRut(string $rut): string
+    {
         $rutLimpio = preg_replace('/[^0-9kK]/', '', trim($rut));
 
         if (strlen($rutLimpio) < 7) {
@@ -217,12 +334,10 @@ class LibroHonorariosService {
         $cuerpo = substr($rutLimpio, 0, -1);
         $dv     = strtoupper(substr($rutLimpio, -1));
 
-        // 2. Validación estricta: El cuerpo DEBE contener ÚNICAMENTE dígitos
         if (!ctype_digit($cuerpo)) {
             throw new Exception("El cuerpo del RUT '{$rut}' contiene caracteres no numéricos no válidos.");
         }
 
-        // 3. Algoritmo Módulo 11
         $suma = 0;
         $multiplicador = 2;
 
@@ -247,5 +362,20 @@ class LibroHonorariosService {
         }
 
         return $cuerpo . '-' . $dv;
+    }
+
+    private function bcround(string $number, int $scale = 0): string
+    {
+        if (strpos($number, '.') === false) {
+            return bcadd($number, '0', $scale);
+        }
+
+        $offset = '0.' . str_repeat('0', $scale) . '5';
+
+        if (bccomp($number, '0', 4) >= 0) {
+            return bcadd($number, $offset, $scale);
+        }
+
+        return bcsub($number, $offset, $scale);
     }
 }
