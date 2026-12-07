@@ -179,6 +179,17 @@ class LibroHonorariosService
             throw new InvalidArgumentException('Parámetros de empresa o año comercial inválidos para DJ 1879.');
         }
 
+        if (empty($factoresIpcMensual)) {
+            $porcentajes = $this->obtenerPorcentajesCorreccionMonetaria($anioComercial);
+            for ($m = 1; $m <= 12; $m++) {
+                $pct = (string)($porcentajes[$m] ?? '0.00');
+                if (bccomp($pct, '0', 4) < 0) {
+                    $pct = '0.00';
+                }
+                $factoresIpcMensual[$m] = bcadd('1', bcdiv($pct, '100', 6), 6);
+            }
+        }
+
         $sql = "SELECT rut_profesional,
                        MAX(razon_social) AS razon_social,
                        MONTH(fecha_emision) AS mes,
@@ -377,5 +388,72 @@ class LibroHonorariosService
         }
 
         return bcsub($number, $offset, $scale);
+    }
+
+    /**
+     * Obtiene los porcentajes oficiales de Corrección Monetaria SII para un año comercial.
+     * Índice 0 = Capital Inicial, 1..12 = Enero..Diciembre.
+     *
+     * @return array<int, string>
+     */
+    public function obtenerPorcentajesCorreccionMonetaria(int $anio): array
+    {
+        $resultado = [];
+        for ($m = 0; $m <= 12; $m++) {
+            $resultado[$m] = '0.00';
+        }
+
+        try {
+            $stmt = $this->pdo->prepare(
+                "SELECT mes, porcentaje FROM correccion_monetaria_anual WHERE anio = :anio ORDER BY mes ASC"
+            );
+            $stmt->execute([':anio' => $anio]);
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                $mes = (int)$row['mes'];
+                if ($mes >= 0 && $mes <= 12) {
+                    $pct = bcadd((string)$row['porcentaje'], '0', 2);
+                    $resultado[$mes] = bccomp($pct, '0', 2) < 0 ? '0.00' : $pct;
+                }
+            }
+        } catch (Throwable $e) {
+            // Fallback seguro a 0.00% si la tabla aún no existe
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Guarda o actualiza los porcentajes de Corrección Monetaria SII del año.
+     * Aplica la regla legal SII: porcentajes negativos se igualan automáticamente a 0,00%.
+     *
+     * @param array<int|string, mixed> $porcentajesPorMes
+     */
+    public function guardarPorcentajesCorreccionMonetaria(int $anio, array $porcentajesPorMes): void
+    {
+        if ($anio < 2000 || $anio > 2100) {
+            throw new InvalidArgumentException('Año comercial inválido para Corrección Monetaria.');
+        }
+
+        $sql = "INSERT INTO correccion_monetaria_anual (anio, mes, porcentaje)
+                VALUES (:anio, :mes, :porcentaje)
+                ON DUPLICATE KEY UPDATE porcentaje = VALUES(porcentaje)";
+        $stmt = $this->pdo->prepare($sql);
+
+        for ($m = 0; $m <= 12; $m++) {
+            $raw = str_replace(',', '.', trim((string)($porcentajesPorMes[$m] ?? '0')));
+            if (!is_numeric($raw)) {
+                $raw = '0';
+            }
+            $pct = bcadd($raw, '0', 2);
+            if (bccomp($pct, '0', 2) < 0) {
+                $pct = '0.00';
+            }
+
+            $stmt->execute([
+                ':anio'       => $anio,
+                ':mes'        => $m,
+                ':porcentaje' => $pct,
+            ]);
+        }
     }
 }

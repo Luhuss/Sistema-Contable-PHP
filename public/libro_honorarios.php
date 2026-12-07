@@ -67,6 +67,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
             redirigir('libro_honorarios.php');
         }
 
+        if ($accion === 'guardar_correccion_monetaria') {
+            $anioCm = (int)($_POST['anio_cm'] ?? ($periodoActivo['anio'] ?? date('Y')));
+            $porcentajes = is_array($_POST['porcentaje'] ?? null) ? $_POST['porcentaje'] : [];
+            $honorariosService->guardarPorcentajesCorreccionMonetaria($anioCm, $porcentajes);
+
+            $_SESSION['flash_exito'] = "Tabla de Corrección Monetaria SII {$anioCm} actualizada (valores negativos normalizados a 0,00%).";
+            redirigir("libro_honorarios.php?anio_dj={$anioCm}");
+        }
+
         if ($accion === 'anular_bhe') {
             if (($periodoActivo['estado'] ?? '') !== 'ABIERTO') {
                 throw new RuntimeException('No se pueden anular boletas en un período fiscal CERRADO.');
@@ -332,8 +341,9 @@ if ($periodoActivo !== null) {
     $anioDj = isset($_GET['anio_dj']) && (int)$_GET['anio_dj'] >= 2000
         ? (int)$_GET['anio_dj']
         : (int)$periodoActivo['anio'];
-    $dj1879 = $honorariosService->obtenerConsolidadoDj1879($empresaId, $anioDj);
-    $totDj  = $dj1879['totales'];
+    $porcentajesCm = $honorariosService->obtenerPorcentajesCorreccionMonetaria($anioDj);
+    $dj1879        = $honorariosService->obtenerConsolidadoDj1879($empresaId, $anioDj);
+    $totDj         = $dj1879['totales'];
     ?>
     <div class="card" style="margin-top: 20px; border-left: 4px solid #0f172a;">
         <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px;">
@@ -360,6 +370,47 @@ if ($periodoActivo !== null) {
                 <a href="exportar_reporte.php?reporte=dj_1879&anio=<?= $anioDj ?>&formato=csv" class="btn btn-secundario btn-sm">Exportar CSV SII</a>
             </div>
         </div>
+
+        <details class="no-print" style="margin-bottom: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <summary style="cursor: pointer; font-weight: 600; font-size: 13px; color: #0f172a;">
+                Tabla Oficial Corrección Monetaria SII (<?= (int)$anioDj ?>) &mdash; Factores IPC aplicados a DJ 1879
+            </summary>
+            <form method="POST" action="libro_honorarios.php" style="margin-top: 12px;">
+                <?= campoCsrf() ?>
+                <input type="hidden" name="accion" value="guardar_correccion_monetaria">
+                <input type="hidden" name="anio_cm" value="<?= (int)$anioDj ?>">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 8px;">
+                    <?php
+                    $nombresMesesCm = [
+                        0 => 'Cap. Inicial', 1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo',
+                        4 => 'Abril', 5 => 'Mayo', 6 => 'Junio', 7 => 'Julio',
+                        8 => 'Agosto', 9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'
+                    ];
+                    foreach ($nombresMesesCm as $mIdx => $mLabel):
+                    ?>
+                        <div style="background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px;">
+                            <label for="cm_<?= $mIdx ?>" style="display: block; font-size: 11px; color: #475569; margin-bottom: 3px; font-weight: 600;">
+                                <?= e($mLabel) ?> (%)
+                            </label>
+                            <input
+                                type="number"
+                                step="0.01"
+                                id="cm_<?= $mIdx ?>"
+                                name="porcentaje[<?= $mIdx ?>]"
+                                value="<?= e($porcentajesCm[$mIdx] ?? '0.00') ?>"
+                                style="width: 100%; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 13px; text-align: right;"
+                            >
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px;">
+                    <small style="color: #64748b;">
+                        Regla Ley de la Renta: porcentajes negativos se igualan automáticamente a 0,00%. Impacta cálculo en pantalla y exportaciones Excel/CSV.
+                    </small>
+                    <button type="submit" class="btn btn-primario btn-sm">Guardar Factores SII <?= (int)$anioDj ?></button>
+                </div>
+            </form>
+        </details>
 
         <?php if (empty($dj1879['prestadores'])): ?>
             <p style="color: var(--text-muted); margin: 0;">No existen boletas de honorarios vigentes registradas en el año comercial <?= $anioDj ?>.</p>
