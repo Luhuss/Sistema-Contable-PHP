@@ -274,6 +274,11 @@ class LibroHonorariosService
             $totRetA     = bcadd($totRetA, $retA, 0);
             $totLiquido  = bcadd($totLiquido, $liq, 0);
 
+            $factorEfectivo = bccomp($p['bruto_historico_dec'], '0', 4) > 0
+                ? bcdiv($p['bruto_actualizado_dec'], $p['bruto_historico_dec'], 4)
+                : '1.0000';
+            $tasaPorcentaje = bcmul(bcsub($factorEfectivo, '1', 4), '100', 2);
+
             $prestadores[] = [
                 'rut_profesional'       => $p['rut_profesional'],
                 'razon_social'          => $p['razon_social'],
@@ -283,6 +288,8 @@ class LibroHonorariosService
                 'retencion_historica'   => $retH,
                 'retencion_actualizada' => $retA,
                 'liquido_pagado'        => $liq,
+                'factor_ipc'            => $factorEfectivo,
+                'tasa_ipc_porcentaje'   => $tasaPorcentaje,
                 'meses_activos'         => array_values(array_unique($p['meses_activos'])),
             ];
         }

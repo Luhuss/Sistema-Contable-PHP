@@ -387,6 +387,9 @@ if ($periodoActivo !== null) {
                         8 => 'Agosto', 9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'
                     ];
                     foreach ($nombresMesesCm as $mIdx => $mLabel):
+                        $pctVal    = (string)($porcentajesCm[$mIdx] ?? '0.00');
+                        $pctNorm   = bccomp($pctVal, '0', 2) < 0 ? '0.00' : $pctVal;
+                        $factorVal = bcadd('1', bcdiv($pctNorm, '100', 4), 4);
                     ?>
                         <div style="background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 8px;">
                             <label for="cm_<?= $mIdx ?>" style="display: block; font-size: 11px; color: #475569; margin-bottom: 3px; font-weight: 600;">
@@ -397,9 +400,13 @@ if ($periodoActivo !== null) {
                                 step="0.01"
                                 id="cm_<?= $mIdx ?>"
                                 name="porcentaje[<?= $mIdx ?>]"
-                                value="<?= e($porcentajesCm[$mIdx] ?? '0.00') ?>"
+                                value="<?= e($pctVal) ?>"
+                                oninput="actualizarFactorCm(<?= $mIdx ?>, this.value)"
                                 style="width: 100%; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 13px; text-align: right;"
                             >
+                            <small id="cm_factor_<?= $mIdx ?>" style="display: block; margin-top: 3px; font-size: 10.5px; color: #1d4ed8; text-align: right; font-variant-numeric: tabular-nums;">
+                                Factor: &times;<?= e(number_format((float)$factorVal, 4, ',', '.')) ?>
+                            </small>
                         </div>
                     <?php endforeach; ?>
                 </div>
@@ -422,6 +429,7 @@ if ($periodoActivo !== null) {
                             <th>RUT Prestador</th>
                             <th>Nombre o Razón Social</th>
                             <th style="text-align: center;">Cant. BHE</th>
+                            <th class="num">Tasa / Factor IPC</th>
                             <th class="num">Bruto Histórico</th>
                             <th class="num">Bruto Actualizado</th>
                             <th class="num">Ret. 15,25% Histórica</th>
@@ -431,10 +439,18 @@ if ($periodoActivo !== null) {
                     </thead>
                     <tbody>
                         <?php foreach ($dj1879['prestadores'] as $p): ?>
+                            <?php
+                            $tasaStr   = number_format((float)($p['tasa_ipc_porcentaje'] ?? 0), 2, ',', '.');
+                            $factorStr = number_format((float)($p['factor_ipc'] ?? 1), 4, ',', '.');
+                            ?>
                             <tr>
                                 <td><strong><?= e((string)$p['rut_profesional']) ?></strong></td>
                                 <td><?= e((string)$p['razon_social']) ?></td>
                                 <td style="text-align: center;"><?= (int)$p['cantidad_boletas'] ?></td>
+                                <td class="num" style="white-space: nowrap;">
+                                    <span style="font-weight: 600; color: #0f172a;">+<?= e($tasaStr) ?>%</span><br>
+                                    <small style="color: #64748b;">(&times;<?= e($factorStr) ?>)</small>
+                                </td>
                                 <td class="num"><?= e(formatoClp((string)$p['bruto_historico'])) ?></td>
                                 <td class="num"><?= e(formatoClp((string)$p['bruto_actualizado'])) ?></td>
                                 <td class="num"><?= e(formatoClp((string)$p['retencion_historica'])) ?></td>
@@ -447,6 +463,7 @@ if ($periodoActivo !== null) {
                         <tr class="fila-total">
                             <td colspan="2">TOTALES DECLARACIÓN JURADA 1879 (AT <?= (int)$dj1879['anio_tributario'] ?>)</td>
                             <td style="text-align: center;"><?= (int)$totDj['cantidad_boletas'] ?></td>
+                            <td class="num">&mdash;</td>
                             <td class="num"><?= e(formatoClp((string)$totDj['bruto_historico'])) ?></td>
                             <td class="num"><?= e(formatoClp((string)$totDj['bruto_actualizado'])) ?></td>
                             <td class="num"><?= e(formatoClp((string)$totDj['retencion_historica'])) ?></td>
@@ -487,6 +504,14 @@ function recalcularBhePreview() {
     document.getElementById('prev-bhe-bruto').textContent = formatearClpJs(bruto);
     document.getElementById('prev-bhe-ret').textContent   = formatearClpJs(retencion);
     document.getElementById('prev-bhe-liq').textContent   = formatearClpJs(liquido);
+}
+function actualizarFactorCm(idx, valor) {
+    const el = document.getElementById('cm_factor_' + idx);
+    if (!el) return;
+    const num = parseFloat(String(valor).replace(',', '.'));
+    const pct = (!isNaN(num) && num > 0) ? num : 0;
+    const factor = 1 + (pct / 100);
+    el.textContent = 'Factor: ×' + factor.toFixed(4).replace('.', ',');
 }
 </script>
 

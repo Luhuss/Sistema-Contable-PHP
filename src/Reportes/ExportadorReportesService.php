@@ -728,6 +728,8 @@ final class ExportadorReportesService
                     'RUT Prestador',
                     'Nombre o Razon Social',
                     'Cant. BHE',
+                    'Tasa IPC (%)',
+                    'Factor IPC',
                     'Honorario Bruto Historico (CLP)',
                     'Honorario Bruto Actualizado (CLP)',
                     'Retencion 15.25% Historica (CLP)',
@@ -741,6 +743,8 @@ final class ExportadorReportesService
                     (string)$p['rut_profesional'],
                     (string)$p['razon_social'],
                     (string)$p['cantidad_boletas'],
+                    (string)($p['tasa_ipc_porcentaje'] ?? '0.00'),
+                    (string)($p['factor_ipc'] ?? '1.0000'),
                     (string)$p['bruto_historico'],
                     (string)$p['bruto_actualizado'],
                     (string)$p['retencion_historica'],
@@ -753,6 +757,8 @@ final class ExportadorReportesService
                 'TOTALES DJ 1879',
                 '',
                 (string)$tot['cantidad_boletas'],
+                '',
+                '',
                 (string)$tot['bruto_historico'],
                 (string)$tot['bruto_actualizado'],
                 (string)$tot['retencion_historica'],
@@ -772,6 +778,7 @@ final class ExportadorReportesService
             'RUT Prestador',
             'Nombre o Razón Social',
             'Cant. BHE',
+            'Tasa / Factor IPC',
             'Bruto Histórico',
             'Bruto Actualizado',
             'Retención Histórica',
@@ -780,10 +787,12 @@ final class ExportadorReportesService
         ]];
 
         foreach ($dj['prestadores'] as $p) {
+            $tasaLabel = '+' . number_format((float)($p['tasa_ipc_porcentaje'] ?? 0), 2, ',', '.') . '% (×' . number_format((float)($p['factor_ipc'] ?? 1), 4, ',', '.') . ')';
             $filasXlsx[] = ['style' => 'normal', 'cells' => [
                 (string)$p['rut_profesional'],
                 (string)$p['razon_social'],
                 (int)$p['cantidad_boletas'],
+                $tasaLabel,
                 (int)$p['bruto_historico'],
                 (int)$p['bruto_actualizado'],
                 (int)$p['retencion_historica'],
@@ -796,6 +805,7 @@ final class ExportadorReportesService
             'TOTALES DJ 1879',
             (int)$tot['cantidad_prestadores'] . ' prestador(es)',
             (int)$tot['cantidad_boletas'],
+            '—',
             (int)$tot['bruto_historico'],
             (int)$tot['bruto_actualizado'],
             (int)$tot['retencion_historica'],
@@ -806,7 +816,7 @@ final class ExportadorReportesService
         return [
             'filename' => "DJ_1879_AT{$at}_{$slugEmpresa}.xlsx",
             'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'content'  => $this->construirXlsxNativo("DJ 1879 AT {$at}", $filasXlsx, [16, 36, 12, 18, 18, 18, 18, 18]),
+            'content'  => $this->construirXlsxNativo("DJ 1879 AT {$at}", $filasXlsx, [16, 36, 12, 22, 18, 18, 18, 18, 18]),
         ];
     }
 
