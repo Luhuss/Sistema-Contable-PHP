@@ -55,16 +55,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
                 throw new RuntimeException('Debe tener un período fiscal activo para centralizar depreciación.');
             }
 
-            $ipcInput = str_replace(',', '.', trim((string)($_POST['variacion_ipc_pct'] ?? '0.00')));
-            if (!is_numeric($ipcInput)) {
-                throw new InvalidArgumentException('El porcentaje de variación IPC debe ser numérico.');
+            $modoCm    = (string)($_POST['modo_cm'] ?? 'SII_AUTO');
+            $ipcAplicar = null;
+
+            if ($modoCm === 'MANUAL') {
+                $ipcInput = str_replace(',', '.', trim((string)($_POST['variacion_ipc_pct'] ?? '0.00')));
+                if (!is_numeric($ipcInput)) {
+                    throw new InvalidArgumentException('El porcentaje de variación IPC debe ser numérico.');
+                }
+                $ipcAplicar = bcadd($ipcInput, '0', 4);
             }
 
             $res = $activoFijoService->contabilizarDepreciacionPeriodo(
                 $empresaId,
                 $periodoId,
                 $usuarioId,
-                bcadd($ipcInput, '0', 4)
+                $ipcAplicar
             );
 
             $_SESSION['flash_exito'] = sprintf(
@@ -98,7 +104,9 @@ $cuentasImputables = array_values(array_filter(
     static fn(array $c): bool => (int)$c['es_imputable'] === 1
 ));
 
-$activos = $empresaId > 0 ? $activoFijoService->listarActivos($empresaId) : [];
+$anioActivoSii  = $periodoActivo !== null ? (int)$periodoActivo['anio'] : (int)date('Y');
+$porcentajesSii = $activoFijoService->obtenerPorcentajesCorreccionMonetaria($anioActivoSii);
+$activos        = $empresaId > 0 ? $activoFijoService->listarActivos($empresaId, $anioActivoSii) : [];
 $resumen = $activoFijoService->obtenerResumen($activos);
 
 $regimenEmpresa    = (string)($empresaActiva['regimen_tributario'] ?? 'PRO_PYME_GENERAL');
@@ -161,18 +169,27 @@ if ($periodoActivo !== null) {
             <?= campoCsrf() ?>
             <input type="hidden" name="accion" value="centralizar_depreciacion">
 
-            <div class="campo" style="max-width: 240px;">
-                <label for="variacion_ipc_pct">Variación IPC del Período (%)</label>
+            <div class="campo" style="min-width: 290px;">
+                <label for="modo_cm">Corrección Monetaria (Art. 41 N° 2 LIR)</label>
+                <select id="modo_cm" name="modo_cm" onchange="document.getElementById('box_ipc_manual').style.display = this.value === 'MANUAL' ? 'block' : 'none';">
+                    <option value="SII_AUTO" selected>Tabla Oficial SII <?= (int)$anioActivoSii ?> (Automática por mes/cap. inicial)</option>
+                    <option value="MANUAL">Tasa Manual Única (%)</option>
+                </select>
+            </div>
+
+            <div class="campo" id="box_ipc_manual" style="max-width: 200px; display: none;">
+                <label for="variacion_ipc_pct">Variación IPC Manual (%)</label>
                 <input type="text" id="variacion_ipc_pct" name="variacion_ipc_pct" value="0.00" placeholder="0.00">
             </div>
 
             <button type="submit" class="btn btn-primario"
-                    onclick="return confirm('¿Ejecutar cálculo de depreciación del período y generar el asiento contable automático?');">
+                    onclick="return confirm('¿Ejecutar cálculo de corrección monetaria y depreciación del período y generar el asiento contable automático?');">
                 Contabilizar Depreciación del Mes
             </button>
 
             <small style="color: var(--text-muted); flex-basis: 100%;">
-                En régimen Pro Pyme (Art. 14 D) mantenga la variación IPC en <strong>0.00</strong>. El sistema evita duplicar depreciaciones dentro del mismo período fiscal.
+                En modo <strong>Tabla Oficial SII</strong>, cada bien aplica <strong>Cap. Inicial (<?= e(number_format((float)($porcentajesSii[0] ?? 0), 2, ',', '.')) ?>%)</strong> si es de años anteriores o el <strong>IPC de su mes de compra</strong> si es del ejercicio. En régimen <strong>Pro Pyme (Art. 14 D)</strong> la tasa aplicada es <strong>0,00%</strong>.
+                <a href="libro_honorarios.php?anio_dj=<?= (int)$anioActivoSii ?>" style="margin-left: 6px; color: #2563eb; text-decoration: underline;">Ver/Editar Factores SII <?= (int)$anioActivoSii ?></a>
             </small>
         </form>
     </div>
@@ -290,6 +307,8 @@ if ($periodoActivo !== null) {
                         <th>Bien / Categoría</th>
                         <th>Régimen</th>
                         <th>Vida Útil</th>
+                        <th class="num">Tasa / Factor SII</th>
+                        <th class="num">CM Acum.</th>
                         <th class="num">Valor Bruto</th>
                         <th class="num">Dep. Acum.</th>
                         <th class="num">Valor Libro</th>
@@ -306,8 +325,19 @@ if ($periodoActivo !== null) {
                                 <strong><?= e($af['nombre']) ?></strong><br>
                                 <small style="color: var(--text-muted);"><?= e($af['categoria']) ?> &bull; Marcha: <?= e($af['fecha_puesta_marcha']) ?></small>
                             </td>
+                            <?php
+                            $tasaAfStr   = number_format((float)($af['tasa_cm_sii_pct'] ?? 0), 2, ',', '.');
+                            $factorAfStr = number_format((float)($af['factor_cm_sii'] ?? 1), 4, ',', '.');
+                            $origenAf    = (string)($af['origen_cm_sii'] ?? 'N/A');
+                            ?>
                             <td><span class="badge badge-regimen"><?= e($af['regimen_depreciacion']) ?></span></td>
                             <td><?= (int)$af['meses_depreciados'] ?> / <?= (int)$af['vida_util_aplicada_meses'] ?> m</td>
+                            <td class="num" style="white-space: nowrap;">
+                                <span style="font-weight: 600; color: #0f172a;">+<?= e($tasaAfStr) ?>%</span>
+                                <small style="color: #64748b;">(&times;<?= e($factorAfStr) ?>)</small><br>
+                                <small style="color: #2563eb;"><?= e($origenAf) ?></small>
+                            </td>
+                            <td class="num"><?= e(formatoClp((string)($af['cm_acum_entero'] ?? '0'))) ?></td>
                             <td class="num"><?= e(formatoClp((string)$af['valor_bruto_entero'])) ?></td>
                             <td class="num"><?= e(formatoClp((string)$af['dep_acum_entero'])) ?></td>
                             <td class="num"><strong><?= e(formatoClp((string)$af['valor_libro_entero'])) ?></strong></td>

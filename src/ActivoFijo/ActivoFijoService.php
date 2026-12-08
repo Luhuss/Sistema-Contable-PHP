@@ -187,10 +187,10 @@ class ActivoFijoService
         $reajusteBruto   = '0.0000';
         $reajusteDepAcum = '0.0000';
 
-        if ($regimen !== 'INSTANTANEA_14D' && bccomp($variacionIpcPct, '0', 4) !== 0) {
+        if ($regimen !== 'INSTANTANEA_14D' && bccomp($variacionIpcPct, '0', 4) > 0) {
             $factor          = bcdiv($variacionIpcPct, '100', 6);
-            $reajusteBruto   = bcadd((string)round((float)bcmul($valorBrutoActual, $factor, 4)), '0', 4);
-            $reajusteDepAcum = bcadd((string)round((float)bcmul($depAcum, $factor, 4)), '0', 4);
+            $reajusteBruto   = $this->bcround(bcmul($valorBrutoActual, $factor, 4), 0) . '.0000';
+            $reajusteDepAcum = $this->bcround(bcmul($depAcum, $factor, 4), 0) . '.0000';
         }
 
         $reajusteNeto         = bcsub($reajusteBruto, $reajusteDepAcum, 4);
@@ -251,7 +251,7 @@ class ActivoFijoService
         int $empresaId,
         int $periodoId,
         int $usuarioId,
-        string $variacionIpcPct = '0.00'
+        ?string $variacionIpcPct = null
     ): array {
         $stmtPer = $this->pdo->prepare("
             SELECT id, anio, mes, estado
@@ -309,8 +309,14 @@ class ActivoFijoService
             $movimientos     = [];
             $totalDepGlobal  = '0.0000';
 
+            $porcentajesSii = $this->obtenerPorcentajesCorreccionMonetaria((int)$periodo['anio']);
+
             foreach ($activosPendientes as $af) {
-                $calc = $this->calcularCuotaPeriodo($af, $variacionIpcPct);
+                $ipcAplicado = $variacionIpcPct !== null
+                    ? $variacionIpcPct
+                    : $this->determinarPorcentajeCmActivo($af, (int)$periodo['anio'], $porcentajesSii);
+
+                $calc = $this->calcularCuotaPeriodo($af, $ipcAplicado);
                 if (!$calc['aplica'] || bccomp((string)$calc['cuota_depreciacion'], '0', 4) <= 0) {
                     continue;
                 }
@@ -333,8 +339,9 @@ class ActivoFijoService
                 ];
 
                 $movimientos[] = [
-                    'activo' => $af,
-                    'calc'   => $calc,
+                    'activo'  => $af,
+                    'calc'    => $calc,
+                    'ipc_pct' => $ipcAplicado,
                 ];
             }
 
@@ -398,7 +405,7 @@ class ActivoFijoService
                     ':periodo_id'  => $periodoId,
                     ':asiento_id'  => $asientoId,
                     ':fecha_mov'   => $fechaContable,
-                    ':ipc_pct'     => bcadd($variacionIpcPct, '0', 4),
+                    ':ipc_pct'     => bcadd((string)$mov['ipc_pct'], '0', 4),
                     ':reajuste_cm' => (string)$calc['reajuste_neto'],
                     ':meses_cons'  => (int)$calc['meses_consumidos'],
                     ':monto_dep'   => (string)$calc['cuota_depreciacion'],
@@ -515,7 +522,7 @@ class ActivoFijoService
      *
      * @return array<int, array<string, mixed>>
      */
-    public function listarActivos(int $empresaId): array
+    public function listarActivos(int $empresaId, ?int $anioEjercicio = null): array
     {
         $stmt = $this->pdo->prepare("
             SELECT af.*,
@@ -540,6 +547,17 @@ class ActivoFijoService
             $f['valor_bruto_entero'] = $brutoAct;
             $f['dep_acum_entero']    = $depAcum;
             $f['valor_libro_entero'] = $neto;
+            $f['cm_acum_entero']     = bcadd((string)$f['correccion_monetaria_acum'], '0', 0);
+
+            if ($anioEjercicio !== null) {
+                $porcentajesSii = $porcentajesSii ?? $this->obtenerPorcentajesCorreccionMonetaria($anioEjercicio);
+                $tasaSii = $this->determinarPorcentajeCmActivo($f, $anioEjercicio, $porcentajesSii);
+                $f['tasa_cm_sii_pct']  = $tasaSii;
+                $f['factor_cm_sii']    = bcadd('1', bcdiv($tasaSii, '100', 4), 4);
+                $f['origen_cm_sii']    = ((int)substr((string)$f['fecha_adquisicion'], 0, 4) < $anioEjercicio)
+                    ? 'Cap. Inicial'
+                    : 'Mes Adq. (' . (int)substr((string)$f['fecha_adquisicion'], 5, 2) . ')';
+            }
         }
         unset($f);
 
@@ -581,5 +599,85 @@ class ActivoFijoService
     {
         $dt = DateTimeImmutable::createFromFormat('Y-m-d', $fecha);
         return $dt !== false && $dt->format('Y-m-d') === $fecha;
+    }
+
+    /**
+     * Obtiene los porcentajes oficiales de Corrección Monetaria SII para el año.
+     * Índice 0 = Capital Inicial, 1..12 = Enero..Diciembre.
+     *
+     * @return array<int, string>
+     */
+    public function obtenerPorcentajesCorreccionMonetaria(int $anio): array
+    {
+        $resultado = [];
+        for ($m = 0; $m <= 12; $m++) {
+            $resultado[$m] = '0.00';
+        }
+
+        try {
+            $stmt = $this->pdo->prepare(
+                "SELECT mes, porcentaje FROM correccion_monetaria_anual WHERE anio = :anio ORDER BY mes ASC"
+            );
+            $stmt->execute([':anio' => $anio]);
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                $mes = (int)$row['mes'];
+                if ($mes >= 0 && $mes <= 12) {
+                    $pct = bcadd((string)$row['porcentaje'], '0', 2);
+                    $resultado[$mes] = bccomp($pct, '0', 2) < 0 ? '0.00' : $pct;
+                }
+            }
+        } catch (Throwable $e) {
+            // Fallback seguro a 0.00%
+        }
+
+        return $resultado;
+    }
+
+    /**
+     * Determina el porcentaje de Corrección Monetaria SII (Art. 41 N° 2 LIR) aplicable a un activo:
+     * - Régimen INSTANTANEA_14D: 0.00%
+     * - Adquirido en ejercicio anterior al año fiscal: índice 0 (Capital Inicial)
+     * - Adquirido dentro del año fiscal: índice 1..12 (Mes de adquisición)
+     *
+     * @param array<string, mixed> $activo
+     * @param array<int, string>   $porcentajesSii
+     */
+    public function determinarPorcentajeCmActivo(array $activo, int $anioEjercicio, array $porcentajesSii): string
+    {
+        if ((string)($activo['regimen_depreciacion'] ?? '') === 'INSTANTANEA_14D') {
+            return '0.00';
+        }
+
+        $fechaAdq = (string)($activo['fecha_adquisicion'] ?? '');
+        if (strlen($fechaAdq) < 7) {
+            return '0.00';
+        }
+
+        $anioAdq = (int)substr($fechaAdq, 0, 4);
+        $mesAdq  = (int)substr($fechaAdq, 5, 2);
+
+        if ($anioAdq < $anioEjercicio) {
+            return $porcentajesSii[0] ?? '0.00';
+        }
+
+        if ($anioAdq === $anioEjercicio && $mesAdq >= 1 && $mesAdq <= 12) {
+            return $porcentajesSii[$mesAdq] ?? '0.00';
+        }
+
+        return '0.00';
+    }
+
+    private function bcround(string $number, int $scale = 0): string
+    {
+        if (strpos($number, '.') === false) {
+            return bcadd($number, '0', $scale);
+        }
+
+        $offset = '0.' . str_repeat('0', $scale) . '5';
+        if (bccomp($number, '0', 4) >= 0) {
+            return bcadd($number, $offset, $scale);
+        }
+
+        return bcsub($number, $offset, $scale);
     }
 }
