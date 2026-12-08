@@ -310,6 +310,7 @@ class ReportesService
             'pc.empresa_id = :empresa_id_plan',
             'pc.es_imputable = 1',
             'a.empresa_id = :empresa_id_asiento',
+            "a.tipo_asiento <> 'CIERRE'",
         ];
         $parametros = [
             ':empresa_id_plan'    => $empresaId,
@@ -479,6 +480,7 @@ class ReportesService
             'pc.es_imputable = 1',
             "pc.tipo IN ('INGRESO', 'COSTO', 'GASTO')",
             'a.empresa_id = :empresa_id_asiento',
+            "a.tipo_asiento <> 'CIERRE'",
         ];
         $parametros = [
             ':empresa_id'         => $empresaId,

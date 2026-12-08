@@ -78,6 +78,9 @@ unset($_SESSION['flash_exito'], $_SESSION['flash_error']);
             <a href="f29.php" class="nav-link <?= $paginaActual === 'f29.php' ? 'activo' : '' ?>">
                 Borrador F29 (SII)
             </a>
+            <a href="cierre_anual.php" class="nav-link <?= $paginaActual === 'cierre_anual.php' ? 'activo' : '' ?>">
+                Cierre Ejercicio Anual
+            </a>
         </nav>
 
         <div class="sidebar-footer">
