@@ -309,7 +309,7 @@ final class ExportadorReportesService
                 ['Razón Social', (string)$empresa['razon_social'], 'RUT', (string)$empresa['rut']],
                 ['Período Fiscal', $tagPeriodo, 'Régimen', (string)$empresa['regimen_tributario']],
                 [],
-                ['Código Cuenta', 'Nombre Cuenta', 'Fecha', 'N° Asiento', 'Glosa', 'Debe', 'Haber', 'Saldo Acumulado'],
+                ['Código Cuenta', 'Nombre Cuenta', 'Fecha', 'N° Asiento', 'Tipo', 'Glosa', 'Debe', 'Haber', 'Saldo Acumulado'],
             ];
 
             foreach ($mayores as $m) {
@@ -320,6 +320,7 @@ final class ExportadorReportesService
                         (string)$cta['nombre'],
                         (string)$mov['fecha'],
                         (string)$mov['numero_asiento'],
+                        (string)($mov['tipo_asiento'] ?? 'NORMAL'),
                         (string)$mov['glosa'],
                         (string)$mov['debe'],
                         (string)$mov['haber'],
@@ -329,6 +330,7 @@ final class ExportadorReportesService
                 $rowsCsv[] = [
                     (string)$cta['codigo'],
                     'TOTAL CUENTA ' . $cta['nombre'],
+                    '',
                     '',
                     '',
                     'Saldo ' . $m['totales']['tipo_saldo'],
@@ -352,14 +354,15 @@ final class ExportadorReportesService
             $filasXlsx[] = ['style' => 'section', 'cells' => [
                 (string)$cta['codigo'],
                 (string)$cta['nombre'] . ' (' . $cta['tipo'] . ' / ' . $cta['naturaleza'] . ')',
-                '', '', '', '',
+                '', '', '', '', '',
             ]];
-            $filasXlsx[] = ['style' => 'header', 'cells' => ['Fecha', 'Asiento', 'Glosa / Detalle', 'Debe', 'Haber', 'Saldo']];
+            $filasXlsx[] = ['style' => 'header', 'cells' => ['Fecha', 'Asiento', 'Tipo', 'Glosa / Detalle', 'Debe', 'Haber', 'Saldo']];
 
             foreach ($m['movimientos'] as $mov) {
                 $filasXlsx[] = ['style' => 'normal', 'cells' => [
                     (string)$mov['fecha'],
                     '#' . (int)$mov['numero_asiento'],
+                    (string)($mov['tipo_asiento'] ?? 'NORMAL'),
                     (string)$mov['glosa'],
                     (int)$mov['debe'],
                     (int)$mov['haber'],
@@ -370,6 +373,7 @@ final class ExportadorReportesService
             $filasXlsx[] = ['style' => 'subtotal', 'cells' => [
                 '',
                 'Totales ' . $cta['codigo'],
+                '',
                 'Saldo ' . $m['totales']['tipo_saldo'],
                 (int)$m['totales']['debe'],
                 (int)$m['totales']['haber'],
@@ -381,7 +385,7 @@ final class ExportadorReportesService
         return [
             'filename' => "Libro_Mayor_{$slugEmpresa}_{$tagPeriodo}.xlsx",
             'mime'     => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'content'  => $this->construirXlsxNativo('Libro Mayor', $filasXlsx, [14, 18, 40, 16, 16, 16]),
+            'content'  => $this->construirXlsxNativo('Libro Mayor', $filasXlsx, [14, 14, 15, 40, 16, 16, 16]),
         ];
     }
 
