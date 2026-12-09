@@ -14,8 +14,10 @@ require_once __DIR__ . '/../src/Contabilidad/AsientoService.php';
 /** @var array<string, mixed>|null $empresaActiva */
 /** @var array<string, mixed>|null $periodoActivo */
 
-$empresaId = $empresaActiva !== null ? (int)$empresaActiva['id'] : 0;
-$periodoId = $periodoActivo !== null ? (int)$periodoActivo['id'] : 0;
+$empresaId    = $empresaActiva !== null ? (int)$empresaActiva['id'] : 0;
+$periodoId    = $periodoActivo !== null ? (int)$periodoActivo['id'] : 0;
+$rolUsuario   = strtoupper(trim((string)($usuarioActual['rol'] ?? 'AUDITOR')));
+$puedeEscribir = in_array($rolUsuario, ['ADMIN', 'CONTADOR'], true);
 
 $auditoriaService   = new AuditoriaService($pdo);
 $planCuentasService = new PlanCuentasService($pdo, $auditoriaService);
@@ -24,6 +26,9 @@ $asientoService     = new AsientoService($pdo);
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
     try {
         validarCsrf($_POST['csrf_token'] ?? null);
+        if (!$puedeEscribir) {
+            throw new RuntimeException('Acceso denegado: el rol ' . $rolUsuario . ' solo tiene permisos de lectura en el Libro Diario.');
+        }
         $accion = (string)($_POST['accion'] ?? '');
 
         if ($accion === 'registrar_asiento') {
@@ -171,7 +176,13 @@ if ($empresaId > 0 && $periodoId > 0) {
     </div>
 <?php else: ?>
     <!-- Formulario Nuevo Asiento de Partida Doble -->
-    <?php if ($periodoActivo['estado'] === 'ABIERTO'): ?>
+    <?php if ($periodoActivo['estado'] === 'ABIERTO' && !$puedeEscribir): ?>
+        <div class="alerta alerta-info no-print">
+            Modo <strong>Solo Lectura (<?= e($rolUsuario) ?>)</strong>: puede auditar e imprimir los comprobantes contables, pero requiere rol <code>CONTADOR</code> o <code>ADMIN</code> para registrar nuevos asientos.
+        </div>
+    <?php endif; ?>
+
+    <?php if ($periodoActivo['estado'] === 'ABIERTO' && $puedeEscribir): ?>
         <div class="card no-print">
             <h2 class="card-titulo">Registrar Comprobante Contable (Partida Doble)</h2>
 

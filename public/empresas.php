@@ -23,11 +23,18 @@ $empresaService     = new EmpresaService($pdo, $auditoriaService, $maxPermitidas
 $planCuentasService = new PlanCuentasService($pdo, $auditoriaService);
 $plantillaService   = new PlanCuentasPlantillaService($pdo, $planCuentasService);
 $usuarioId          = (int)$usuarioActual['id'];
+$rolUsuario         = strtoupper(trim((string)($usuarioActual['rol'] ?? 'AUDITOR')));
+$puedeGestionar     = in_array($rolUsuario, ['ADMIN', 'CONTADOR'], true);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         validarCsrf($_POST['csrf_token'] ?? null);
         $accion = (string)($_POST['accion'] ?? '');
+
+        $accionesMutables = ['crear_empresa', 'crear_periodo', 'cambiar_estado_periodo'];
+        if (in_array($accion, $accionesMutables, true) && !$puedeGestionar) {
+            throw new RuntimeException('Acceso denegado: el rol ' . $rolUsuario . ' solo puede consultar empresas y cambiar su contexto de revisión.');
+        }
 
         if ($accion === 'crear_empresa') {
             $tasaPorcentajeRaw = trim((string)($_POST['tasa_ppm'] ?? '0.25'));
@@ -277,7 +284,14 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
     </div>
 <?php endif; ?>
 
+<?php if (!$puedeGestionar): ?>
+    <div class="alerta alerta-info">
+        Modo <strong>Solo Lectura (<?= e($rolUsuario) ?>)</strong>: puede alternar entre las empresas asignadas a su revisión, pero requiere rol <code>CONTADOR</code> o <code>ADMIN</code> para crear empresas o abrir/cerrar períodos fiscales.
+    </div>
+<?php endif; ?>
+
 <!-- Alta de Nueva Empresa Cliente -->
+<?php if ($puedeGestionar): ?>
 <div class="card">
     <h2 class="card-titulo">Registrar Nueva Empresa Cliente</h2>
 
@@ -354,6 +368,7 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
         </form>
     <?php endif; ?>
 </div>
+<?php endif; ?>
 
 <!-- Listado de Empresas en Cartera -->
 <div class="card">
@@ -411,6 +426,7 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
     <div class="card">
         <h2 class="card-titulo">Períodos Fiscales de <?= e($empresaActiva['razon_social']) ?></h2>
 
+        <?php if ($puedeGestionar): ?>
         <form method="POST" action="empresas.php" style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 18px;">
             <?= campoCsrf() ?>
             <input type="hidden" name="accion" value="crear_periodo">
@@ -433,6 +449,7 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
 
             <button type="submit" class="btn btn-primario">Abrir Nuevo Período</button>
         </form>
+        <?php endif; ?>
 
         <?php if (!empty($periodosEmpresa)): ?>
             <div class="tabla-responsive">
@@ -456,18 +473,22 @@ $estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
                                     </span>
                                 </td>
                                 <td>
-                                    <form method="POST" action="empresas.php" style="display: inline;">
-                                        <?= campoCsrf() ?>
-                                        <input type="hidden" name="accion" value="cambiar_estado_periodo">
-                                        <input type="hidden" name="periodo_id" value="<?= (int)$per['id'] ?>">
-                                        <?php if ($per['estado'] === 'ABIERTO'): ?>
-                                            <input type="hidden" name="nuevo_estado" value="CERRADO">
-                                            <button type="submit" class="btn btn-secundario btn-sm">Cerrar Período</button>
-                                        <?php else: ?>
-                                            <input type="hidden" name="nuevo_estado" value="ABIERTO">
-                                            <button type="submit" class="btn btn-secundario btn-sm">Reabrir Período</button>
-                                        <?php endif; ?>
-                                    </form>
+                                    <?php if ($puedeGestionar): ?>
+                                        <form method="POST" action="empresas.php" style="display: inline;">
+                                            <?= campoCsrf() ?>
+                                            <input type="hidden" name="accion" value="cambiar_estado_periodo">
+                                            <input type="hidden" name="periodo_id" value="<?= (int)$per['id'] ?>">
+                                            <?php if ($per['estado'] === 'ABIERTO'): ?>
+                                                <input type="hidden" name="nuevo_estado" value="CERRADO">
+                                                <button type="submit" class="btn btn-secundario btn-sm">Cerrar Período</button>
+                                            <?php else: ?>
+                                                <input type="hidden" name="nuevo_estado" value="ABIERTO">
+                                                <button type="submit" class="btn btn-secundario btn-sm">Reabrir Período</button>
+                                            <?php endif; ?>
+                                        </form>
+                                    <?php else: ?>
+                                        <span style="color: var(--text-muted); font-size: 12px;">Solo lectura</span>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
