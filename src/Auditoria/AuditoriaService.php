@@ -16,6 +16,8 @@ class AuditoriaService
         'UPDATE_ANULACION',
         'CIERRE_PERIODO',
         'APERTURA_PERIODO',
+        'CIERRE_ANUAL',
+        'REVERSA_CIERRE_ANUAL',
         'LOGIN',
         'CONFIGURACION',
     ];

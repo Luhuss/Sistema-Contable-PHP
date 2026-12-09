@@ -386,7 +386,10 @@ class CierreAnualService
             throw new RuntimeException("El asiento de apertura del año {$sim['anio_apertura']} no cuadra en partida doble.");
         }
 
-        $this->pdo->beginTransaction();
+        $transaccionPropia = !$this->pdo->inTransaction();
+        if ($transaccionPropia) {
+            $this->pdo->beginTransaction();
+        }
 
         try {
             // 1. Asegurar o abrir el período Diciembre del año a cerrar para alojar el asiento de cierre al 31/12/YYYY
@@ -463,7 +466,9 @@ class CierreAnualService
                 ]
             );
 
-            $this->pdo->commit();
+            if ($transaccionPropia) {
+                $this->pdo->commit();
+            }
 
             return [
                 'asiento_cierre_id'   => $asientoCierreId,
@@ -472,7 +477,7 @@ class CierreAnualService
                 'resultado_ejercicio' => (string)$sim['resultado_ejercicio'],
             ];
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($transaccionPropia && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;
@@ -509,7 +514,10 @@ class CierreAnualService
         $asientoCierre   = $sim['asiento_cierre_existente'];
         $asientoApertura = $sim['asiento_apertura_existente'];
 
-        $this->pdo->beginTransaction();
+        $transaccionPropia = !$this->pdo->inTransaction();
+        if ($transaccionPropia) {
+            $this->pdo->beginTransaction();
+        }
 
         try {
             $contraAperturaId = null;
@@ -574,7 +582,9 @@ class CierreAnualService
                 ]
             );
 
-            $this->pdo->commit();
+            if ($transaccionPropia) {
+                $this->pdo->commit();
+            }
 
             return [
                 'contraasiento_cierre_id'   => $contraCierreId,
@@ -582,7 +592,7 @@ class CierreAnualService
                 'periodo_reabierto_id'      => $periodoCierreId,
             ];
         } catch (Throwable $e) {
-            if ($this->pdo->inTransaction()) {
+            if ($transaccionPropia && $this->pdo->inTransaction()) {
                 $this->pdo->rollBack();
             }
             throw $e;
