@@ -202,7 +202,8 @@ if ($empresaId > 0) {
     </div>
 
     <!-- Panel de Ejecución del Cierre -->
-    <?php if (!$simulacion['ya_cerrado'] && $puedeGestionarCierre): ?>
+    <?php if (!$simulacion['ya_cerrado']): ?>
+        <?php if ($puedeGestionarCierre): ?>
         <div class="card no-print" style="border-left: 4px solid #0f172a;">
             <h2 class="card-titulo">Ejecutar Cierre Contable Año Comercial <?= (int)$anioSeleccionado ?></h2>
             <form method="POST" action="cierre_anual.php?anio=<?= (int)$anioSeleccionado ?>">
