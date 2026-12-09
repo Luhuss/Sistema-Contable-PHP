@@ -311,6 +311,7 @@ class ReportesService
             'pc.es_imputable = 1',
             'a.empresa_id = :empresa_id_asiento',
             "a.tipo_asiento <> 'CIERRE'",
+            "NOT (a.tipo_asiento = 'CONTRAASIENTO' AND a.asiento_referencia_id IN (SELECT c.id FROM asientos c WHERE c.empresa_id = a.empresa_id AND c.tipo_asiento = 'CIERRE'))",
         ];
         $parametros = [
             ':empresa_id_plan'    => $empresaId,
@@ -481,6 +482,7 @@ class ReportesService
             "pc.tipo IN ('INGRESO', 'COSTO', 'GASTO')",
             'a.empresa_id = :empresa_id_asiento',
             "a.tipo_asiento <> 'CIERRE'",
+            "NOT (a.tipo_asiento = 'CONTRAASIENTO' AND a.asiento_referencia_id IN (SELECT c.id FROM asientos c WHERE c.empresa_id = a.empresa_id AND c.tipo_asiento = 'CIERRE'))",
         ];
         $parametros = [
             ':empresa_id'         => $empresaId,
