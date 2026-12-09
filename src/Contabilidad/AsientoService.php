@@ -34,8 +34,15 @@ class AsientoService
         int $periodoId,
         string $fecha,
         string $glosa,
-        array $lineas
+        array $lineas,
+        string $tipoAsiento = 'NORMAL',
+        ?int $asientoReferenciaId = null
     ): int {
+        $tiposPermitidos = ['NORMAL', 'APERTURA', 'CIERRE', 'CONTRAASIENTO'];
+        $tipoAsientoClean = strtoupper(trim($tipoAsiento));
+        if (!in_array($tipoAsientoClean, $tiposPermitidos, true)) {
+            throw new Exception("Tipo de asiento no permitido: '{$tipoAsiento}'.");
+        }
         $glosaLimpia = trim($glosa);
         if ($glosaLimpia === '') {
             throw new Exception("La glosa del asiento contable es obligatoria.");
@@ -154,20 +161,22 @@ class AsientoService
             $stmtAsiento = $this->pdo->prepare("
                 INSERT INTO asientos (
                     empresa_id, periodo_id, numero_asiento, fecha, glosa,
-                    tipo_asiento, total_debe, total_haber
+                    tipo_asiento, asiento_referencia_id, total_debe, total_haber
                 ) VALUES (
                     :empresa_id, :periodo_id, :numero_asiento, :fecha, :glosa,
-                    'NORMAL', :total_debe, :total_haber
+                    :tipo_asiento, :asiento_referencia_id, :total_debe, :total_haber
                 )
             ");
             $stmtAsiento->execute([
-                ':empresa_id'     => $empresaId,
-                ':periodo_id'     => $periodoId,
-                ':numero_asiento' => $numeroAsiento,
-                ':fecha'          => $fecha,
-                ':glosa'          => mb_substr($glosaLimpia, 0, 255),
-                ':total_debe'     => $totalDebe,
-                ':total_haber'    => $totalHaber
+                ':empresa_id'            => $empresaId,
+                ':periodo_id'            => $periodoId,
+                ':numero_asiento'        => $numeroAsiento,
+                ':fecha'                 => $fecha,
+                ':glosa'                 => mb_substr($glosaLimpia, 0, 255),
+                ':tipo_asiento'          => $tipoAsientoClean,
+                ':asiento_referencia_id' => $asientoReferenciaId,
+                ':total_debe'            => $totalDebe,
+                ':total_haber'           => $totalHaber
             ]);
 
             $asientoId = (int)$this->pdo->lastInsertId();
