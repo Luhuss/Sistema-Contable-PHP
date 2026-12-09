@@ -58,6 +58,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
             $_SESSION['flash_exito'] = $msg;
             redirigir('cierre_anual.php?anio=' . $anioCerrar);
         }
+
+        if ($accion === 'revertir_cierre_anual') {
+            $anioRevertir = (int)($_POST['anio_cierre'] ?? 0);
+            $motivoRev    = trim((string)($_POST['motivo_reversa'] ?? ''));
+
+            $resRev = $cierreAnualService->revertirCierreAnual(
+                $empresaId,
+                $anioRevertir,
+                $usuarioId,
+                $motivoRev
+            );
+
+            $_SESSION['periodo_activo_id'] = (int)$resRev['periodo_reabierto_id'];
+
+            $msgRev = "Cierre anual {$anioRevertir} revertido mediante Contraasiento #{$resRev['contraasiento_cierre_id']}.";
+            if ($resRev['contraasiento_apertura_id'] !== null) {
+                $msgRev .= " Contraasiento de Apertura #{$resRev['contraasiento_apertura_id']}.";
+            }
+            $msgRev .= " El período Diciembre {$anioRevertir} quedó ABIERTO para ingresar ajustes.";
+
+            $_SESSION['flash_exito'] = $msgRev;
+            redirigir('cierre_anual.php?anio=' . $anioRevertir);
+        }
     } catch (Throwable $e) {
         $_SESSION['flash_error'] = $e->getMessage();
         redirigir('cierre_anual.php?anio=' . $anioSeleccionado);
@@ -113,6 +136,29 @@ if ($empresaId > 0) {
                 y el Asiento de Apertura <?= (int)$simulacion['anio_apertura'] ?> #<?= (int)$simulacion['asiento_apertura_existente']['numero_asiento'] ?>
                 (<?= e($simulacion['asiento_apertura_existente']['fecha']) ?>).
             <?php endif; ?>
+        </div>
+
+        <div class="card no-print" style="border-left: 4px solid #b91c1c;">
+            <h2 class="card-titulo" style="color: #991b1b;">Reversión Auditada de Cierre Anual (Ajustes / Omisiones Pre-F22)</h2>
+            <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 12px;">
+                Si detectó un asiento omitido o una corrección monetaria pendiente en <strong><?= (int)$anioSeleccionado ?></strong>, puede revertir el cierre de forma inmutable. El sistema emitirá los <strong>contraasientos inversos</strong> (del cierre y de la apertura <?= (int)$simulacion['anio_apertura'] ?>) y reabrirá <strong>Diciembre <?= (int)$anioSeleccionado ?></strong>.
+            </p>
+            <form method="POST" action="cierre_anual.php?anio=<?= (int)$anioSeleccionado ?>" style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;">
+                <?= campoCsrf() ?>
+                <input type="hidden" name="accion" value="revertir_cierre_anual">
+                <input type="hidden" name="anio_cierre" value="<?= (int)$anioSeleccionado ?>">
+
+                <div class="campo" style="flex: 1; min-width: 280px;">
+                    <label for="motivo_reversa">Motivo de Reversión (Obligatorio para Bitácora SII) *</label>
+                    <input type="text" id="motivo_reversa" name="motivo_reversa" minlength="5" maxlength="160"
+                           placeholder="Ej: Omisión de corrección monetaria activo fijo Art. 41 LIR" required>
+                </div>
+
+                <button type="submit" class="btn btn-peligro"
+                        onclick="return confirm('¿Confirma revertir el Cierre Anual <?= (int)$anioSeleccionado ?> y la Apertura <?= (int)$simulacion['anio_apertura'] ?> mediante contraasientos auditados?');">
+                    Revertir Cierre Anual <?= (int)$anioSeleccionado ?>
+                </button>
+            </form>
         </div>
     <?php endif; ?>
 

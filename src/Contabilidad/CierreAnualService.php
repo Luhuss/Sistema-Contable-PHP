@@ -39,14 +39,21 @@ class CierreAnualService
             throw new InvalidArgumentException('Parámetros de empresa o año comercial inválidos.');
         }
 
-        // Verificar si ya existe un asiento de CIERRE en ese año comercial
+        // Verificar si existe un asiento de CIERRE vigente (no revertido por CONTRAASIENTO)
         $stmtYaCerrado = $this->pdo->prepare("
-            SELECT a.id, a.numero_asiento, a.fecha, a.glosa
+            SELECT a.id, a.periodo_id, a.numero_asiento, a.fecha, a.glosa
             FROM asientos a
             INNER JOIN periodos_fiscales pf ON pf.id = a.periodo_id
             WHERE a.empresa_id = :empresa_id
               AND pf.anio = :anio
               AND a.tipo_asiento = 'CIERRE'
+              AND NOT EXISTS (
+                  SELECT 1 FROM asientos rev
+                  WHERE rev.empresa_id = a.empresa_id
+                    AND rev.asiento_referencia_id = a.id
+                    AND rev.tipo_asiento = 'CONTRAASIENTO'
+              )
+            ORDER BY a.id DESC
             LIMIT 1
         ");
         $stmtYaCerrado->execute([
@@ -55,15 +62,22 @@ class CierreAnualService
         ]);
         $asientoCierreExistente = $stmtYaCerrado->fetch(PDO::FETCH_ASSOC) ?: null;
 
-        // Verificar si ya existe un asiento de APERTURA en el año siguiente
+        // Verificar si existe un asiento de APERTURA vigente (no revertido por CONTRAASIENTO)
         $anioSiguiente = $anio + 1;
         $stmtYaApertura = $this->pdo->prepare("
-            SELECT a.id, a.numero_asiento, a.fecha, a.glosa
+            SELECT a.id, a.periodo_id, a.numero_asiento, a.fecha, a.glosa
             FROM asientos a
             INNER JOIN periodos_fiscales pf ON pf.id = a.periodo_id
             WHERE a.empresa_id = :empresa_id
               AND pf.anio = :anio_sig
               AND a.tipo_asiento = 'APERTURA'
+              AND NOT EXISTS (
+                  SELECT 1 FROM asientos rev
+                  WHERE rev.empresa_id = a.empresa_id
+                    AND rev.asiento_referencia_id = a.id
+                    AND rev.tipo_asiento = 'CONTRAASIENTO'
+              )
+            ORDER BY a.id DESC
             LIMIT 1
         ");
         $stmtYaApertura->execute([
@@ -99,13 +113,20 @@ class CierreAnualService
             WHERE pc.empresa_id = :empresa_id
               AND pf.anio = :anio
               AND a.tipo_asiento <> 'CIERRE'
+              AND NOT (
+                  a.tipo_asiento = 'CONTRAASIENTO'
+                  AND a.asiento_referencia_id IN (
+                      SELECT c.id FROM asientos c WHERE c.empresa_id = :empresa_id_ref AND c.tipo_asiento = 'CIERRE'
+                  )
+              )
             GROUP BY pc.id, pc.codigo, pc.nombre, pc.tipo, pc.naturaleza
             ORDER BY pc.codigo ASC
         ";
         $stmtSaldos = $this->pdo->prepare($sqlSaldos);
         $stmtSaldos->execute([
-            ':empresa_id' => $empresaId,
-            ':anio'       => $anio,
+            ':empresa_id'     => $empresaId,
+            ':empresa_id_ref' => $empresaId,
+            ':anio'           => $anio,
         ]);
         $rows = $stmtSaldos->fetchAll(PDO::FETCH_ASSOC);
 
@@ -456,6 +477,149 @@ class CierreAnualService
             }
             throw $e;
         }
+    }
+
+    /**
+     * Revierte de forma auditada un Cierre de Ejercicio Anual (y su Asiento de Apertura asociado)
+     * mediante contraasientos inversos inmutables (ADR-002), reabriendo Diciembre del año cerrado
+     * para permitir contabilizar ajustes u omisiones antes de volver a cerrar.
+     *
+     * @return array{
+     *     contraasiento_cierre_id: int,
+     *     contraasiento_apertura_id: int|null,
+     *     periodo_reabierto_id: int
+     * }
+     */
+    public function revertirCierreAnual(
+        int $empresaId,
+        int $anio,
+        int $usuarioId,
+        string $motivo
+    ): array {
+        $motivoLimpio = trim($motivo);
+        if (mb_strlen($motivoLimpio) < 5) {
+            throw new InvalidArgumentException('Debe indicar un motivo válido de reversión (mínimo 5 caracteres).');
+        }
+
+        $sim = $this->simularCierreAnual($empresaId, $anio);
+        if (!$sim['ya_cerrado'] || $sim['asiento_cierre_existente'] === null) {
+            throw new RuntimeException("El año comercial {$anio} no tiene un cierre vigente para revertir.");
+        }
+
+        $asientoCierre   = $sim['asiento_cierre_existente'];
+        $asientoApertura = $sim['asiento_apertura_existente'];
+
+        $this->pdo->beginTransaction();
+
+        try {
+            $contraAperturaId = null;
+
+            // 1. Si existe Asiento de Apertura vigente en YYYY+1, emitir primero su contraasiento
+            if ($asientoApertura !== null) {
+                $anioSig           = (int)$sim['anio_apertura'];
+                $periodoAperturaId = $this->obtenerOAbrirPeriodo($empresaId, $anioSig, 1, true);
+                $lineasInvApertura = $this->construirLineasContraasiento((int)$asientoApertura['id'], $motivoLimpio);
+
+                $glosaRevApertura = sprintf(
+                    'Contraasiento Apertura %d (Reversa Cierre %d): %s',
+                    $anioSig,
+                    $anio,
+                    $motivoLimpio
+                );
+
+                $contraAperturaId = $this->asientoService->registrarAsiento(
+                    $empresaId,
+                    $periodoAperturaId,
+                    (string)$asientoApertura['fecha'],
+                    $glosaRevApertura,
+                    $lineasInvApertura,
+                    'CONTRAASIENTO',
+                    (int)$asientoApertura['id']
+                );
+            }
+
+            // 2. Reabrir período Diciembre YYYY y emitir contraasiento del Cierre Anual al 31/12/YYYY
+            $periodoCierreId = $this->obtenerOAbrirPeriodo($empresaId, $anio, 12, true);
+            $lineasInvCierre = $this->construirLineasContraasiento((int)$asientoCierre['id'], $motivoLimpio);
+
+            $glosaRevCierre = sprintf(
+                'Contraasiento Cierre Anual %d: %s',
+                $anio,
+                $motivoLimpio
+            );
+
+            $contraCierreId = $this->asientoService->registrarAsiento(
+                $empresaId,
+                $periodoCierreId,
+                (string)$asientoCierre['fecha'],
+                $glosaRevCierre,
+                $lineasInvCierre,
+                'CONTRAASIENTO',
+                (int)$asientoCierre['id']
+            );
+
+            $this->auditoriaService->registrarEvento(
+                $empresaId,
+                'REVERSA_CIERRE_ANUAL',
+                'asientos',
+                $contraCierreId,
+                [
+                    'usuario_id'                => $usuarioId,
+                    'anio_revertido'            => $anio,
+                    'asiento_cierre_original'   => (int)$asientoCierre['id'],
+                    'contraasiento_cierre_id'   => $contraCierreId,
+                    'asiento_apertura_original' => $asientoApertura !== null ? (int)$asientoApertura['id'] : null,
+                    'contraasiento_apertura_id' => $contraAperturaId,
+                    'motivo'                    => $motivoLimpio,
+                ]
+            );
+
+            $this->pdo->commit();
+
+            return [
+                'contraasiento_cierre_id'   => $contraCierreId,
+                'contraasiento_apertura_id' => $contraAperturaId,
+                'periodo_reabierto_id'      => $periodoCierreId,
+            ];
+        } catch (Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * Lee las líneas de un asiento original e invierte Debe <-> Haber para generar un contraasiento exacto.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function construirLineasContraasiento(int $asientoOriginalId, string $motivo): array
+    {
+        $stmt = $this->pdo->prepare("
+            SELECT cuenta_id, debe, haber
+            FROM detalle_asientos
+            WHERE asiento_id = :asiento_id
+            ORDER BY id ASC
+        ");
+        $stmt->execute([':asiento_id' => $asientoOriginalId]);
+        $detalles = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (count($detalles) < 2) {
+            throw new RuntimeException("El asiento original #{$asientoOriginalId} no contiene líneas válidas para revertir.");
+        }
+
+        $invertidas = [];
+        foreach ($detalles as $d) {
+            $invertidas[] = [
+                'cuenta_id'   => (int)$d['cuenta_id'],
+                'debe'        => bcadd((string)$d['haber'], '0', 4),
+                'haber'       => bcadd((string)$d['debe'], '0', 4),
+                'glosa_linea' => mb_substr("Reversa asiento #{$asientoOriginalId}: {$motivo}", 0, 200),
+            ];
+        }
+
+        return $invertidas;
     }
 
     private function obtenerOAbrirPeriodo(int $empresaId, int $anio, int $mes, bool $dejarAbierto): int
