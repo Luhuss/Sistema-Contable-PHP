@@ -3,10 +3,12 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth_check.php';
+require_once __DIR__ . '/../src/Auditoria/AuditoriaService.php';
 require_once __DIR__ . '/../src/Reportes/ReportesServices.php';
 require_once __DIR__ . '/../src/Reportes/ExportadorReportesService.php';
 
 /** @var PDO $pdo */
+/** @var array<string, mixed> $usuarioActual */
 /** @var array<string, mixed>|null $empresaActiva */
 /** @var array<string, mixed>|null $periodoActivo */
 
@@ -25,21 +27,37 @@ if (!in_array($formato, ['xls', 'csv'], true)) {
 try {
     $reportesService   = new ReportesService($pdo);
     $exportadorService = new ExportadorReportesService($pdo, $reportesService);
+    $auditoriaService  = new AuditoriaService($pdo);
+
+    $anioDj   = isset($_GET['anio']) && (int)$_GET['anio'] > 2000 ? (int)$_GET['anio'] : (int)$periodoActivo['anio'];
+    $cuentaId = isset($_GET['cuenta_id']) && (int)$_GET['cuenta_id'] > 0 ? (int)$_GET['cuenta_id'] : null;
 
     $archivo = match ($tipo) {
         'balance_8_columnas' => $exportadorService->exportarBalance8Columnas($empresaActiva, $periodoActivo, $formato),
         'estado_resultados'  => $exportadorService->exportarEstadoResultados($empresaActiva, $periodoActivo, $formato),
         'libro_diario'       => $exportadorService->exportarLibroDiario($empresaActiva, $periodoActivo, $formato),
         'borrador_f29'       => $exportadorService->exportarBorradorF29($empresaActiva, $periodoActivo, $formato),
-        'dj_1879'            => $exportadorService->exportarDj1879($empresaActiva, $periodoActivo, isset($_GET['anio']) && (int)$_GET['anio'] > 2000 ? (int)$_GET['anio'] : (int)$periodoActivo['anio'], $formato),
-        'libro_mayor'        => $exportadorService->exportarLibroMayor(
-            $empresaActiva,
-            $periodoActivo,
-            isset($_GET['cuenta_id']) && (int)$_GET['cuenta_id'] > 0 ? (int)$_GET['cuenta_id'] : null,
-            $formato
-        ),
+        'dj_1879'            => $exportadorService->exportarDj1879($empresaActiva, $periodoActivo, $anioDj, $formato),
+        'libro_mayor'        => $exportadorService->exportarLibroMayor($empresaActiva, $periodoActivo, $cuentaId, $formato),
         default => throw new InvalidArgumentException('Tipo de reporte solicitado no válido.'),
     };
+
+    $auditoriaService->registrarEvento(
+        (int)$empresaActiva['id'],
+        'EXPORTAR_REPORTE',
+        'periodos_fiscales',
+        (int)$periodoActivo['id'],
+        [
+            'usuario_id'     => (int)$usuarioActual['id'],
+            'usuario_nombre' => (string)$usuarioActual['nombre_completo'],
+            'usuario_rol'    => (string)$usuarioActual['rol'],
+            'reporte'        => $tipo,
+            'formato'        => $formato,
+            'archivo'        => $archivo['filename'],
+            'anio_dj'        => $tipo === 'dj_1879' ? $anioDj : null,
+            'cuenta_id'      => $tipo === 'libro_mayor' ? $cuentaId : null,
+        ]
+    );
 
     header('Content-Type: ' . $archivo['mime']);
     header('Content-Disposition: attachment; filename="' . $archivo['filename'] . '"');

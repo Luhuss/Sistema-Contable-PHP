@@ -20,6 +20,7 @@ class AuditoriaService
         'REVERSA_CIERRE_ANUAL',
         'LOGIN',
         'CONFIGURACION',
+        'EXPORTAR_REPORTE',
     ];
 
     private PDO $pdo;

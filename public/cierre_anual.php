@@ -16,6 +16,8 @@ require_once __DIR__ . '/../src/Contabilidad/CierreAnualService.php';
 
 $empresaId = $empresaActiva !== null ? (int)$empresaActiva['id'] : 0;
 $usuarioId = (int)$usuarioActual['id'];
+$rolUsuario = strtoupper(trim((string)($usuarioActual['rol'] ?? 'AUDITOR')));
+$puedeGestionarCierre = in_array($rolUsuario, ['ADMIN', 'CONTADOR'], true);
 
 $auditoriaService   = new AuditoriaService($pdo);
 $asientoService     = new AsientoService($pdo);
@@ -28,6 +30,9 @@ $anioSeleccionado = isset($_GET['anio'])
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
     try {
         validarCsrf($_POST['csrf_token'] ?? null);
+        if (!$puedeGestionarCierre) {
+            throw new RuntimeException('Acceso denegado: el rol ' . $rolUsuario . ' solo tiene permisos de lectura y simulación.');
+        }
         $accion = (string)($_POST['accion'] ?? '');
 
         if ($accion === 'ejecutar_cierre_anual') {
@@ -138,6 +143,7 @@ if ($empresaId > 0) {
             <?php endif; ?>
         </div>
 
+        <?php if ($puedeGestionarCierre): ?>
         <div class="card no-print" style="border-left: 4px solid #b91c1c;">
             <h2 class="card-titulo" style="color: #991b1b;">Reversión Auditada de Cierre Anual (Ajustes / Omisiones Pre-F22)</h2>
             <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 12px;">
@@ -160,6 +166,11 @@ if ($empresaId > 0) {
                 </button>
             </form>
         </div>
+        <?php else: ?>
+        <div class="alerta alerta-info no-print">
+            Modo <strong>Solo Lectura (<?= e($rolUsuario) ?>)</strong>: puede auditar los borradores de cierre y apertura, pero requiere rol <code>CONTADOR</code> o <code>ADMIN</code> para contabilizar o revertir el cierre anual.
+        </div>
+        <?php endif; ?>
     <?php endif; ?>
 
     <!-- KPIs del Cierre Anual -->
@@ -191,7 +202,7 @@ if ($empresaId > 0) {
     </div>
 
     <!-- Panel de Ejecución del Cierre -->
-    <?php if (!$simulacion['ya_cerrado']): ?>
+    <?php if (!$simulacion['ya_cerrado'] && $puedeGestionarCierre): ?>
         <div class="card no-print" style="border-left: 4px solid #0f172a;">
             <h2 class="card-titulo">Ejecutar Cierre Contable Año Comercial <?= (int)$anioSeleccionado ?></h2>
             <form method="POST" action="cierre_anual.php?anio=<?= (int)$anioSeleccionado ?>">
@@ -217,6 +228,11 @@ if ($empresaId > 0) {
                 </button>
             </form>
         </div>
+        <?php else: ?>
+        <div class="alerta alerta-info no-print">
+            Modo <strong>Solo Lectura (<?= e($rolUsuario) ?>)</strong>: puede auditar los borradores de cierre y apertura, pero requiere rol <code>CONTADOR</code> o <code>ADMIN</code> para contabilizar o revertir el cierre anual.
+        </div>
+        <?php endif; ?>
     <?php endif; ?>
 
     <!-- Vista Previa 1: Asiento de Cierre de Cuentas de Resultado -->
