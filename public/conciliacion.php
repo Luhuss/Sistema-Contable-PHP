@@ -52,6 +52,10 @@ if ($cuentaBancoId <= 0 && !empty($cuentasBanco)) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
     try {
         validarCsrf($_POST['csrf_token'] ?? null);
+        $rolUsuario = strtoupper(trim((string)($usuarioActual['rol'] ?? 'AUDITOR')));
+        if (!in_array($rolUsuario, ['ADMIN', 'CONTADOR'], true)) {
+            throw new RuntimeException('Acceso denegado: el rol ' . $rolUsuario . ' solo tiene permisos de lectura en la Conciliación Bancaria.');
+        }
         $accion = (string)($_POST['accion'] ?? '');
 
         if ($accion === 'importar_cartola') {

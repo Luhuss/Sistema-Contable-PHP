@@ -27,6 +27,10 @@ $activoFijoService  = new ActivoFijoService($pdo, $asientoService, $auditoriaSer
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0) {
     try {
         validarCsrf($_POST['csrf_token'] ?? null);
+        $rolUsuario = strtoupper(trim((string)($usuarioActual['rol'] ?? 'AUDITOR')));
+        if (!in_array($rolUsuario, ['ADMIN', 'CONTADOR'], true)) {
+            throw new RuntimeException('Acceso denegado: el rol ' . $rolUsuario . ' solo tiene permisos de lectura en el módulo de Activo Fijo.');
+        }
         $accion = (string)($_POST['accion'] ?? '');
 
         if ($accion === 'crear_activo') {
