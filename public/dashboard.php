@@ -14,13 +14,58 @@ require_once __DIR__ . '/../src/Reportes/ReportesServices.php';
 /** @var array<string, mixed>|null $empresaActiva */
 /** @var array<string, mixed>|null $periodoActivo */
 
+$rolUsuario      = strtoupper(trim((string)($usuarioActual['rol'] ?? 'AUDITOR')));
+$puedeOperar     = in_array($rolUsuario, ['ADMIN', 'CONTADOR'], true);
 $resumenContable = null;
 $resumenF29      = null;
 $ultimosAsientos = [];
+$cierreAnualInfo = null;
+$alertaF29       = null;
 
 if ($empresaActiva !== null && $periodoActivo !== null) {
     $empresaId = (int)$empresaActiva['id'];
     $periodoId = (int)$periodoActivo['id'];
+    $anioPer   = (int)$periodoActivo['anio'];
+    $mesPer    = (int)$periodoActivo['mes'];
+
+    // Verificar si el año comercial tiene asiento de cierre contabilizado
+    $stmtCierre = $pdo->prepare("
+        SELECT id, numero_asiento, fecha
+        FROM asientos
+        WHERE empresa_id = :empresa_id
+          AND tipo_asiento = 'CIERRE'
+          AND YEAR(fecha) = :anio
+        LIMIT 1
+    ");
+    $stmtCierre->execute([
+        ':empresa_id' => $empresaId,
+        ':anio'       => $anioPer,
+    ]);
+    $cierreAnualInfo = $stmtCierre->fetch(PDO::FETCH_ASSOC) ?: null;
+
+    // Calcular vencimiento legal F29 (mes siguiente al período tributario: día 12 general / día 20 DTE)
+    $anioVenc = $mesPer === 12 ? $anioPer + 1 : $anioPer;
+    $mesVenc  = $mesPer === 12 ? 1 : $mesPer + 1;
+    $fechaVencGeneral = sprintf('%04d-%02d-12', $anioVenc, $mesVenc);
+    $fechaVencDte     = sprintf('%04d-%02d-20', $anioVenc, $mesVenc);
+    $hoy              = date('Y-m-d');
+
+    if ($hoy > $fechaVencDte) {
+        $alertaF29 = [
+            'nivel' => 'vencido',
+            'texto' => "Plazo F29 vencido el {$fechaVencDte} (pago DTE). Verifique declaración en SII.",
+        ];
+    } elseif ($hoy >= sprintf('%04d-%02d-01', $anioVenc, $mesVenc)) {
+        $alertaF29 = [
+            'nivel' => 'proximo',
+            'texto' => "Vencimiento F29 en curso: {$fechaVencGeneral} (papel/sin DTE) hasta {$fechaVencDte} (facturador electrónico).",
+        ];
+    } else {
+        $alertaF29 = [
+            'nivel' => 'vigente',
+            'texto' => "Vencimiento F29 del período: {$fechaVencGeneral} (general) / {$fechaVencDte} (DTE).",
+        ];
+    }
 
     $auditoriaService = new AuditoriaService($pdo);
     $asientoService = new AsientoService($pdo);
@@ -62,9 +107,15 @@ if ($empresaActiva !== null && $periodoActivo !== null) {
         <?php endif; ?>
     </div>
     <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-        <a href="transaccion.php" class="btn btn-primario">+ Nuevo Asiento</a>
-        <a href="libro_compras.php" class="btn btn-secundario">+ Registrar DTE</a>
-        <a href="libro_honorarios.php" class="btn btn-secundario">+ Boleta Honorarios</a>
+        <?php if ($puedeOperar): ?>
+            <a href="transaccion.php" class="btn btn-primario">+ Nuevo Asiento</a>
+            <a href="libro_compras.php" class="btn btn-secundario">+ Registrar DTE</a>
+            <a href="libro_honorarios.php" class="btn btn-secundario">+ Boleta Honorarios</a>
+        <?php else: ?>
+            <a href="reportes.php" class="btn btn-primario">Balance 8 Columnas</a>
+            <a href="cierre_anual.php" class="btn btn-secundario">Auditar Cierre Anual</a>
+            <a href="auditoria.php" class="btn btn-secundario">Bitácora de Auditoría</a>
+        <?php endif; ?>
     </div>
 </div>
 
@@ -77,6 +128,28 @@ if ($empresaActiva !== null && $periodoActivo !== null) {
         <a href="empresas.php" class="btn btn-primario">Configurar Período Fiscal</a>
     </div>
 <?php else: ?>
+    <!-- Estado Tributario F29 y Control de Cierre -->
+    <div class="card" style="padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; border-left: 4px solid <?= $alertaF29['nivel'] === 'vencido' ? '#dc2626' : ($alertaF29['nivel'] === 'proximo' ? '#d97706' : '#2563eb') ?>;">
+        <div>
+            <div style="font-size: 13px; font-weight: 700; color: var(--text-main);">
+                Calendario SII (F29): <?= e($alertaF29['texto']) ?>
+            </div>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
+                Período mensual: <strong><?= e($periodoActivo['estado']) ?></strong> &bull;
+                Ejercicio <?= (int)$periodoActivo['anio'] ?>:
+                <?php if ($cierreAnualInfo !== null): ?>
+                    <strong style="color: #166534;">Cerrado (Asiento #<?= (int)$cierreAnualInfo['numero_asiento'] ?> del <?= e($cierreAnualInfo['fecha']) ?>)</strong>
+                <?php else: ?>
+                    <strong>Abierto (sin asiento de cierre anual)</strong>
+                <?php endif; ?>
+            </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <a href="reportes.php" class="btn btn-secundario btn-sm">Ver F29 y Estados</a>
+            <a href="cierre_anual.php" class="btn btn-secundario btn-sm">Cierre Anual</a>
+        </div>
+    </div>
+
     <!-- Indicadores Financieros Principales -->
     <div class="kpi-grid">
         <div class="kpi-card">
