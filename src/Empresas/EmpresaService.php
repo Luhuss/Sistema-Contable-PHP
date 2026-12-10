@@ -82,13 +82,21 @@ public function crearEmpresa(array $datos, int $usuarioId): int
         }
 
         try {
-            // 1. Verificar cupo de empresas activas en la licencia con bloqueo FOR UPDATE
-            $stmtCount = $this->pdo->query("SELECT COUNT(*) FROM empresas WHERE activa = 1 FOR UPDATE");
+            // 1. Obtener límite del plan del usuario con bloqueo FOR UPDATE y contar su cartera activa
+            $limiteUsuario = $this->resolverLimiteUsuario($usuarioId, true);
+            $stmtCount = $this->pdo->prepare("
+                SELECT COUNT(*)
+                FROM empresas e
+                INNER JOIN usuario_empresa ue ON ue.empresa_id = e.id
+                WHERE ue.usuario_id = :usuario_id
+                  AND e.activa = 1
+            ");
+            $stmtCount->execute([':usuario_id' => $usuarioId]);
             $totalRegistradas = (int)$stmtCount->fetchColumn();
 
-            if ($totalRegistradas >= $this->maxEmpresasPermitidas) {
+            if ($totalRegistradas >= $limiteUsuario) {
                 throw new RuntimeException(
-                    "Límite de plan alcanzado: Su licencia permite gestionar un máximo de {$this->maxEmpresasPermitidas} empresas."
+                    "Límite de plan alcanzado: Su suscripción permite gestionar un máximo de {$limiteUsuario} empresas."
                 );
             }
 
@@ -174,18 +182,49 @@ public function crearEmpresa(array $datos, int $usuarioId): int
      * @return array{usadas: int, maximo: int, disponibles: int, puede_crear: bool}
      */
 
-    public function obtenerEstadoCupoLicencia(): array
+    public function obtenerEstadoCupoLicencia(?int $usuarioId = null): array
     {
-        $stmt = $this->pdo->query("SELECT COUNT(*) FROM empresas WHERE activa = 1");
-        $usadas = (int)$stmt->fetchColumn();
-        $disponibles = max(0, $this->maxEmpresasPermitidas - $usadas);
+        if ($usuarioId !== null && $usuarioId > 0) {
+            $maximo = $this->resolverLimiteUsuario($usuarioId, false);
+            $stmt = $this->pdo->prepare("
+                SELECT COUNT(*)
+                FROM empresas e
+                INNER JOIN usuario_empresa ue ON ue.empresa_id = e.id
+                WHERE ue.usuario_id = :usuario_id
+                  AND e.activa = 1
+            ");
+            $stmt->execute([':usuario_id' => $usuarioId]);
+            $usadas = (int)$stmt->fetchColumn();
+        } else {
+            $maximo = $this->maxEmpresasPermitidas;
+            $stmt = $this->pdo->query("SELECT COUNT(*) FROM empresas WHERE activa = 1");
+            $usadas = (int)$stmt->fetchColumn();
+        }
+
+        $disponibles = max(0, $maximo - $usadas);
 
         return [
             'usadas'      => $usadas,
-            'maximo'      => $this->maxEmpresasPermitidas,
+            'maximo'      => $maximo,
             'disponibles' => $disponibles,
-            'puede_crear' => $usadas < $this->maxEmpresasPermitidas,
+            'puede_crear' => $usadas < $maximo,
         ];
+    }
+
+    private function resolverLimiteUsuario(int $usuarioId, bool $forUpdate = false): int
+    {
+        try {
+            $sql = "SELECT max_empresas FROM usuarios WHERE id = :id LIMIT 1" . ($forUpdate ? " FOR UPDATE" : "");
+            $stmt = $this->pdo->prepare($sql);
+            $stmt->execute([':id' => $usuarioId]);
+            $val = $stmt->fetchColumn();
+            if ($val !== false && (int)$val > 0) {
+                return (int)$val;
+            }
+        } catch (Throwable $e) {
+            // Compatibilidad si la columna max_empresas aún no fue migrada
+        }
+        return $this->maxEmpresasPermitidas;
     }
     
     /**

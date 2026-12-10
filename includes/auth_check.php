@@ -127,7 +127,7 @@ $usuarioIdSesion = (int)$_SESSION['usuario_id'];
 
 // 2. Validar vigencia del Contador en base de datos
 $stmtUsuario = $pdo->prepare("
-    SELECT id, rut, nombre_completo, email, rol, activo
+    SELECT id, rut, nombre_completo, email, rol, plan_comercial, max_empresas, activo
     FROM usuarios
     WHERE id = :id
     LIMIT 1
@@ -209,7 +209,9 @@ $stmtEmpresas = $pdo->prepare("
 $stmtEmpresas->execute([':usuario_id' => $usuarioIdSesion]);
 $empresasCartera = $stmtEmpresas->fetchAll(PDO::FETCH_ASSOC);
 
-$maxEmpresasLicencia = defined('LICENCIA_MAX_EMPRESAS') ? (int)LICENCIA_MAX_EMPRESAS : 5;
+$maxEmpresasLicencia = isset($usuarioActual['max_empresas']) && (int)$usuarioActual['max_empresas'] > 0
+    ? (int)$usuarioActual['max_empresas']
+    : (defined('LICENCIA_MAX_EMPRESAS') ? (int)LICENCIA_MAX_EMPRESAS : 5);
 $empresasUsadas = count($empresasCartera);
 
 $cupoLicencia = [

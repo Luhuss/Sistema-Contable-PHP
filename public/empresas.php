@@ -18,7 +18,7 @@ require_once __DIR__ . '/../src/Empresas/EmpresaService.php';
 /** @var array<int, array<string, mixed>> $periodosEmpresa */
 
 $auditoriaService   = new AuditoriaService($pdo);
-$maxPermitidas      = defined('LICENCIA_MAX_EMPRESAS') ? (int)LICENCIA_MAX_EMPRESAS : 5;
+$maxPermitidas      = isset($usuarioActual['max_empresas']) && (int)$usuarioActual['max_empresas'] > 0 ? (int)$usuarioActual['max_empresas'] : (defined('LICENCIA_MAX_EMPRESAS') ? (int)LICENCIA_MAX_EMPRESAS : 5);
 $empresaService     = new EmpresaService($pdo, $auditoriaService, $maxPermitidas);
 $planCuentasService = new PlanCuentasService($pdo, $auditoriaService);
 $plantillaService   = new PlanCuentasPlantillaService($pdo, $planCuentasService);
@@ -263,7 +263,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$estadoCupo = $empresaService->obtenerEstadoCupoLicencia();
+$estadoCupo = $empresaService->obtenerEstadoCupoLicencia($usuarioId);
 ?>
 
 <div class="page-header">

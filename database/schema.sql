@@ -300,6 +300,8 @@ CREATE TABLE `usuarios` (
   `email` varchar(150) COLLATE utf8mb4_unicode_ci NOT NULL,
   `password_hash` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
   `rol` enum('ADMIN','CONTADOR','AUDITOR') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'CONTADOR',
+  `plan_comercial` varchar(30) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'CONTADOR',
+  `max_empresas` int unsigned NOT NULL DEFAULT '5',
   `activo` tinyint(1) NOT NULL DEFAULT '1',
   `ultimo_acceso` datetime DEFAULT NULL,
   `creado_en` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
