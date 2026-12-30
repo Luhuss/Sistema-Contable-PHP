@@ -99,13 +99,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $empresaId > 0 && $periodoId > 0) {
                 throw new RuntimeException('La sesión de previsualización expiró. Vuelva a cargar el archivo CSV.');
             }
 
-            $indicesSel = isset($_POST['filas_seleccionadas']) && is_array($_POST['filas_seleccionadas'])
-                ? array_map('intval', $_POST['filas_seleccionadas'])
-                : [];
+            $indicesSel  = [];
             $cuentasFila = [];
-            if (isset($_POST['cuenta_fila']) && is_array($_POST['cuenta_fila'])) {
-                foreach ($_POST['cuenta_fila'] as $k => $v) {
-                    $cuentasFila[(int)$k] = (int)$v;
+
+            // Prioridad 1: payload único en JSON (inmune al límite max_input_vars de PHP)
+            if (!empty($_POST['filas_payload']) && is_string($_POST['filas_payload'])) {
+                $payload = json_decode($_POST['filas_payload'], true);
+                if (is_array($payload)) {
+                    $indicesSel = isset($payload['indices']) && is_array($payload['indices'])
+                        ? array_map('intval', $payload['indices'])
+                        : [];
+                    if (isset($payload['cuentas']) && is_array($payload['cuentas'])) {
+                        foreach ($payload['cuentas'] as $k => $v) {
+                            $cuentasFila[(int)$k] = (int)$v;
+                        }
+                    }
+                }
+            } else {
+                // Respaldo compatible si algún envío no ejecuta JavaScript
+                $indicesSel = isset($_POST['filas_seleccionadas']) && is_array($_POST['filas_seleccionadas'])
+                    ? array_map('intval', $_POST['filas_seleccionadas'])
+                    : [];
+                if (isset($_POST['cuenta_fila']) && is_array($_POST['cuenta_fila'])) {
+                    foreach ($_POST['cuenta_fila'] as $k => $v) {
+                        $cuentasFila[(int)$k] = (int)$v;
+                    }
                 }
             }
 
@@ -365,9 +383,10 @@ $nombresDte = [
     <?php if ($previewCsv !== null && $periodoActivo['estado'] === 'ABIERTO'): ?>
         <?php $resPrev = $previewCsv['resumen']; ?>
         <div class="card no-print" style="border-left: 4px solid #1d4ed8;">
-            <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>">
+            <form method="POST" action="libro_compras.php?tipo=<?= e($filtroOperacion) ?>" id="formConfirmarCsv">
                 <?= campoCsrf() ?>
                 <input type="hidden" name="accion" value="confirmar_csv">
+                <input type="hidden" name="filas_payload" id="filas_payload" value="">
 
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
                     <div>
@@ -981,6 +1000,41 @@ function eliminarFilaItemDte(btn) {
 document.addEventListener('DOMContentLoaded', () => {
     toggleModoDte();
     recalcularItemsDte(false);
+});
+</script>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const formConfirmar = document.getElementById('formConfirmarCsv');
+    if (!formConfirmar) return;
+
+    formConfirmar.addEventListener('submit', () => {
+        const campoPayload = document.getElementById('filas_payload');
+        if (!campoPayload) return;
+
+        const indices = [];
+        const cuentas = {};
+
+        // Recolecta filas seleccionadas y deshabilita los checkboxes para no saturar POST
+        formConfirmar.querySelectorAll('input[name="filas_seleccionadas[]"]').forEach(chk => {
+            if (chk.checked) {
+                indices.push(parseInt(chk.value, 10));
+            }
+            chk.disabled = true;
+        });
+
+        // Recolecta cuentas asignadas por fila y deshabilita los selects para no saturar POST
+        formConfirmar.querySelectorAll('select[name^="cuenta_fila["]').forEach(sel => {
+            const match = sel.name.match(/\[(\d+)\]/);
+            if (match) {
+                cuentas[match[1]] = parseInt(sel.value, 10) || 0;
+            }
+            sel.disabled = true;
+        });
+
+        // Empaqueta todo en 1 sola variable POST en formato JSON
+        campoPayload.value = JSON.stringify({ indices, cuentas });
+    });
 });
 </script>
 
